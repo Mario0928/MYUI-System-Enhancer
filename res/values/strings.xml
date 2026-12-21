@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">myui系统增强</string>
-    <string name="xposed_description">MYUI / 摩托罗拉系统三合一增强模块（作者：Mario）：SystemUI 灵动岛（音乐/消息/外卖/秒表倒计时/录音/快充/蓝牙耳机）+ 原生相机实况照片 + 摩托行程同步</string>
+    <string name="xposed_description">MYUI / 摩托罗拉系统增强模块（作者：Mario）：SystemUI 灵动岛 + 锁屏 PIN 输完自动解锁 + 原生相机实况照片 + 摩托行程同步</string>
 </resources>

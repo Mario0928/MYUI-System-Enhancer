@@ -1,6 +1,6 @@
 # myui系统增强 (MYUI System Enhancer)
 
-面向摩托罗拉 / MYUI（Android 12–16）的三合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**Moto 原生实况相机** 与 **摩托行程同步（AI 出行）**。
+面向摩托罗拉 / MYUI（Android 12–16）的多合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**锁屏 PIN 输完自动确认解锁**、**Moto 原生实况相机** 与 **摩托行程同步（AI 出行）**。
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
@@ -20,12 +20,16 @@
 - **系统状态微交互**：TurboPower 快充插入与电量环动画、蓝牙耳机连接与电量弹窗、静音 / 震动 / 响铃模式切换提示。
 - **可视化调校 & 一键预览**：内置 9 个实时场景测试按钮，以及顶部偏移、胶囊高度、挖孔避让间距、停留时长实时拖动微调。
 
-### 2. Moto 原生实况相机（动态照片）
+### 2. 锁屏 PIN 输完自动确认解锁（支持 4 位 / 6 位 / 8 位）
+- 复用 `com.android.systemui` 作用域，直接打通 Android 14–16 `KeyguardPinViewController` 原生自动确认机制，解除系统对 **4 位 PIN** 的长度限制。
+- 输入完最后一位数字立即自动校验并直达桌面，无需再点右下角确认键；完全沿用系统底层密码校验与「连续输错 5 次恢复确认键」原生保护，冷重启首次解锁同样生效。
+
+### 3. Moto 原生实况相机（动态照片）
 - 在 `com.motorola.camera5` 进程内动态拦截并修改 `mcf_config_*`（Blowfish-ECB + GZIP）中的 `best-shot-video` 参数，为全焦段传感器解锁原生 **ActivePhoto / Google MotionPhoto V1** 实况照片。
 - 拍摄生成的 `*_MP.jpg` 符合标准 MotionPhoto 规范，系统相册原生支持实况播放、选封面帧与视频导出。
 - 控制中心支持自定义开启/关闭，以及快门前 / 快门后录制时长（0.5s – 2.5s）。
 
-### 3. 摩托行程同步（AI 出行）
+### 4. 摩托行程同步（AI 出行）
 - 将 **铁路 12306「本人车票」**（含车次、起止站、发到时间、车厢、座号、席别及退改签自动清理）与 **航旅纵横航班行程** 自动同步至联想 / 摩托罗拉「**AI 出行**（`com.motorola.cn.smartservice`）」。
 - 发车前 6 小时起约每 15 分钟自动复查检票口（仅向 Open CRH Tracker 发送车次号，不上传任何个人身份信息）。
 - 控制中心支持查看后台守护进程状态与一键手动触发同步。
@@ -80,11 +84,13 @@ MYUI-System-Enhancer/
 ├── scripts/ApkSignHelper.java         # APK v1/v2/v3 签名工具
 └── src/
     ├── com/mario/myuienhance/
-    │   ├── MainHook.java              # 三合一作用域分发入口
-    │   ├── MainActivity.java          # 三标签统一控制中心（灵动岛 / 实况相机 / 行程同步）
+    │   ├── MainHook.java              # 多合一作用域分发入口
+    │   ├── MainActivity.java          # 四标签统一控制中心（灵动岛 / 锁屏 / 实况相机 / 行程同步）
     │   ├── camera/
     │   │   └── MotoLivePhotoHook.java # MotCamera5 实况照片动态解锁
-    │   └── island/                    # SystemUI 灵动岛引擎（含秒表/倒计时/录音 RemoteViews 解析）
+    │   ├── island/                    # SystemUI 灵动岛引擎（含秒表/倒计时/录音 RemoteViews 解析）
+    │   └── systemui/
+    │       └── PinUnlockHook.java     # 锁屏 PIN 输完自动确认解锁（支持 4/6/8 位）
     └── com/xiaodi/tripsync/           # AI 出行行程同步桥接与解析引擎
 ```
 

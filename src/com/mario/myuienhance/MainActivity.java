@@ -28,6 +28,7 @@ import android.widget.Toast;
 
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
 import com.mario.myuienhance.island.IslandConfig;
+import com.mario.myuienhance.systemui.PinUnlockHook;
 import com.xiaodi.tripsync.TripModel;
 
 import java.io.BufferedReader;
@@ -41,24 +42,35 @@ import java.util.Locale;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.0.2";
+    private static final String VERSION = "1.1.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
     private SharedPreferences camPrefs;
+    private SharedPreferences pinPrefs;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private BroadcastReceiver pongReceiver;
     private boolean islandActive = false;
+    private boolean pinHookActive = false;
 
-    private int activeTab = 0; // 0=灵动岛, 1=实况相机, 2=行程同步
-    private final TextView[] tabBtns = new TextView[3];
-    private final View[] tabPages = new View[3];
+    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=实况相机, 3=行程同步
+    private final TextView[] tabBtns = new TextView[4];
+    private final View[] tabPages = new View[4];
 
     // Island tab refs
     private LinearLayout islandStatusCard;
     private TextView islandStatusTitle;
     private TextView islandStatusSub;
+
+    // Lockscreen PIN tab refs
+    private LinearLayout pinStatusCard;
+    private TextView pinStatusTitle;
+    private TextView pinStatusSub;
+    private boolean pinAutoEnabled = true;
+    private int pinLengthMode = 0;
+    private final TextView[] pinLenBtns = new TextView[4];
+    private final int[] pinLenValues = new int[] { 0, 4, 6, 8 };
 
     // TripSync tab refs
     private Button syncButton;
@@ -73,6 +85,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         islandConfig = IslandConfig.load(this);
         camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
+        pinPrefs = getSharedPreferences(PinUnlockHook.PREFS_NAME, MODE_PRIVATE);
+        pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
+        pinLengthMode = pinPrefs.getInt(PinUnlockHook.KEY_LENGTH_MODE, 0);
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -110,15 +125,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.topMargin = dp(12);
 
-        String[] names = new String[] { "灵动岛", "实况相机", "行程同步" };
-        for (int i = 0; i < 3; i++) {
+        String[] names = new String[] { "灵动岛", "锁屏", "实况相机", "行程同步" };
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(names[i]);
-            tv.setTextSize(13.5f);
+            tv.setTextSize(13f);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(8), dp(9), dp(8), dp(9));
+            tv.setPadding(dp(4), dp(9), dp(4), dp(9));
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { selectTab(idx); }
             });
@@ -131,8 +146,9 @@ public class MainActivity extends Activity {
         // Content container
         FrameLayout contentFrame = new FrameLayout(this);
         tabPages[0] = buildIslandTab();
-        tabPages[1] = buildCameraTab();
-        tabPages[2] = buildTripSyncTab();
+        tabPages[1] = buildLockscreenTab();
+        tabPages[2] = buildCameraTab();
+        tabPages[3] = buildTripSyncTab();
         for (View p : tabPages) {
             contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -145,7 +161,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int idx) {
         activeTab = idx;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             boolean sel = (i == idx);
             tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
             GradientDrawable bg = new GradientDrawable();
@@ -155,7 +171,8 @@ public class MainActivity extends Activity {
             tabBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xAA888888);
         }
         if (idx == 0) pingSystemUI();
-        if (idx == 2) checkTripDaemonAsync();
+        if (idx == 1) pingPinHook();
+        if (idx == 3) checkTripDaemonAsync();
     }
 
     // ==================== TAB 0: 灵动岛 ====================
@@ -287,7 +304,106 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    // ==================== TAB 1: 实况相机 ====================
+    // ==================== TAB 1: 锁屏增强 ====================
+    private View buildLockscreenTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        pinStatusCard = makeCard(0xFF1F2937);
+        pinStatusTitle = new TextView(this);
+        pinStatusTitle.setText("正在检测锁屏 PIN 自动解锁状态...");
+        pinStatusTitle.setTextColor(0xFFFFFFFF);
+        pinStatusTitle.setTextSize(15.5f);
+        pinStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pinStatusCard.addView(pinStatusTitle);
+
+        pinStatusSub = new TextView(this);
+        pinStatusSub.setText("复用 SystemUI 作用域，无需额外勾选；输入完 4 位或多位 PIN 后自动校验并直达桌面。");
+        pinStatusSub.setTextColor(0xCCFFFFFF);
+        pinStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        pinStatusCard.addView(pinStatusSub, slp);
+        root.addView(pinStatusCard);
+
+        root.addView(makeSectionHeader("锁屏 PIN 输完自动确认（免按确认键）"));
+        LinearLayout cfgCard = makeCard(0x14808080);
+
+        addSwitch(cfgCard, "开启锁屏 PIN 输完自动解锁", pinAutoEnabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                pinAutoEnabled = v;
+                pushPinConfig();
+            }
+        });
+
+        TextView lenTitle = new TextView(this);
+        lenTitle.setText("PIN 位数模式（修改后下次亮屏解锁即生效）");
+        lenTitle.setTextSize(13f);
+        lenTitle.setAlpha(0.8f);
+        LinearLayout.LayoutParams ltLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ltLp.topMargin = dp(8);
+        ltLp.bottomMargin = dp(8);
+        cfgCard.addView(lenTitle, ltLp);
+
+        LinearLayout lenRow = new LinearLayout(this);
+        lenRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] labels = new String[] { "自动(4位)", "固定 4 位", "固定 6 位", "固定 8 位" };
+        for (int i = 0; i < 4; i++) {
+            final int val = pinLenValues[i];
+            TextView btn = new TextView(this);
+            btn.setText(labels[i]);
+            btn.setTextSize(12f);
+            btn.setTypeface(Typeface.DEFAULT_BOLD);
+            btn.setGravity(Gravity.CENTER);
+            btn.setPadding(dp(4), dp(9), dp(4), dp(9));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            blp.leftMargin = dp(3);
+            blp.rightMargin = dp(3);
+            btn.setLayoutParams(blp);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pinLengthMode = val;
+                    updatePinLenButtonsUi();
+                    pushPinConfig();
+                }
+            });
+            pinLenBtns[i] = btn;
+            lenRow.addView(btn);
+        }
+        cfgCard.addView(lenRow);
+        updatePinLenButtonsUi();
+        root.addView(cfgCard);
+
+        LinearLayout noteCard = makeCard(0x14808080);
+        TextView note = new TextView(this);
+        note.setText("安全与原理说明：\n1. 直接启用 Android 16 原生 KeyguardPinViewController 内置自动确认机制，解除系统对 4 位 PIN 的长度限制；\n2. 密码校验仍完全由系统底层安全芯片 / Gatekeeper 执行，不读取也不保存你的任何密码内容；\n3. 保留系统原生安全兜底：若连续输错 5 次会自动恢复显示右下角确认键，绝不会因改换密码位数而锁死；\n4. 配置保存于设备加密分区（Device Protected Storage），冷重启后首次输密码同样生效。");
+        note.setTextSize(12.5f);
+        note.setAlpha(0.85f);
+        note.setLineSpacing(dp(3), 1f);
+        noteCard.addView(note);
+        root.addView(noteCard);
+
+        return scroll;
+    }
+
+    private void updatePinLenButtonsUi() {
+        for (int i = 0; i < 4; i++) {
+            if (pinLenBtns[i] == null) continue;
+            boolean sel = (pinLenValues[i] == pinLengthMode);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(10));
+            bg.setColor(sel ? 0xFF0F766E : 0x22808080);
+            pinLenBtns[i].setBackground(bg);
+            pinLenBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xCC9CA3AF);
+        }
+    }
+
+    // ==================== TAB 2: 实况相机 ====================
     private View buildCameraTab() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -564,7 +680,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         pingSystemUI();
-        if (activeTab == 2) checkTripDaemonAsync();
+        pingPinHook();
+        if (activeTab == 3) checkTripDaemonAsync();
     }
 
     @Override
@@ -579,15 +696,71 @@ public class MainActivity extends Activity {
         pongReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent != null && IslandConfig.ACTION_PONG.equals(intent.getAction())) {
+                if (intent == null || intent.getAction() == null) return;
+                String act = intent.getAction();
+                if (IslandConfig.ACTION_PONG.equals(act)) {
                     islandActive = true;
                     updateIslandStatusUi(true);
+                } else if (PinUnlockHook.ACTION_PIN_PONG.equals(act)) {
+                    pinHookActive = true;
+                    boolean en = intent.getBooleanExtra(PinUnlockHook.KEY_ENABLED, pinAutoEnabled);
+                    long sysLen = intent.getLongExtra("sys_pin_len", -1L);
+                    long effLen = intent.getLongExtra("effective_pin_len", 4L);
+                    updatePinStatusUi(true, en, sysLen, effLen);
                 }
             }
         };
-        IntentFilter f = new IntentFilter(IslandConfig.ACTION_PONG);
+        IntentFilter f = new IntentFilter();
+        f.addAction(IslandConfig.ACTION_PONG);
+        f.addAction(PinUnlockHook.ACTION_PIN_PONG);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pongReceiver, f);
+    }
+
+    private void pingPinHook() {
+        pinHookActive = false;
+        Intent ping = new Intent(PinUnlockHook.ACTION_PIN_PING);
+        ping.setPackage("com.android.systemui");
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!pinHookActive) updatePinStatusUi(false, pinAutoEnabled, -1L, 4L);
+            }
+        }, 900L);
+    }
+
+    private void updatePinStatusUi(boolean active, boolean enabled, long sysLen, long effLen) {
+        if (pinStatusCard == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(active ? (enabled ? 0xFF065F46 : 0xFF374151) : 0xFF7F1D1D);
+        pinStatusCard.setBackground(bg);
+        if (!active) {
+            pinStatusTitle.setText("锁屏增强尚未在 SystemUI 生效");
+            pinStatusSub.setText("请确认 LSPosed 已启用「myui系统增强」并勾选「系统界面」，然后重启 SystemUI。");
+        } else if (enabled) {
+            pinStatusTitle.setText("锁屏 PIN 自动解锁已激活 ✓");
+            String lenDesc = sysLen >= 4
+                    ? ("系统记录 " + sysLen + " 位，当前生效 " + effLen + " 位")
+                    : ("当前生效 " + effLen + " 位（解锁一次后将同步系统位数）");
+            pinStatusSub.setText(lenDesc + "；输满位数即刻自动验证直达桌面，无需按确认键。");
+        } else {
+            pinStatusTitle.setText("锁屏 PIN 自动解锁已关闭");
+            pinStatusSub.setText("当前使用系统原生锁屏逻辑（需手动点击确认键），开启下方开关后下次亮屏即生效。");
+        }
+    }
+
+    private void pushPinConfig() {
+        pinPrefs.edit()
+                .putBoolean(PinUnlockHook.KEY_ENABLED, pinAutoEnabled)
+                .putInt(PinUnlockHook.KEY_LENGTH_MODE, pinLengthMode)
+                .apply();
+        Intent i = new Intent(PinUnlockHook.ACTION_PIN_CONFIG);
+        i.setPackage("com.android.systemui");
+        i.putExtra(PinUnlockHook.KEY_ENABLED, pinAutoEnabled);
+        i.putExtra(PinUnlockHook.KEY_LENGTH_MODE, pinLengthMode);
+        sendBroadcast(i);
     }
 
     private void pingSystemUI() {

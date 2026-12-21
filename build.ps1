@@ -6,7 +6,7 @@
     [string]$StorePass = $(if ($env:MYUI_STOREPASS) { $env:MYUI_STOREPASS } else { "myuienhance" }),
     [string]$KeyAlias = $(if ($env:MYUI_KEYALIAS) { $env:MYUI_KEYALIAS } else { "mario" }),
     [string]$CopyTo = $(if ($env:MYUI_COPY_TO) { $env:MYUI_COPY_TO } else { "" }),
-    [string]$Version = "1.0.2"
+    [string]$Version = "1.1.0"
 )
 
 $ErrorActionPreference = "Stop"
