@@ -25,8 +25,9 @@ public class IslandConfig {
 
     // Geometry tuned for Motorola centered punch-hole (1080x2400)
     public int topMarginDp = 7;
-    public int compactHeightDp = 33;
-    public int cutoutGapDp = 42;
+    public int compactHeightDp = 30;
+    public int cutoutGapDp = 34;
+    public int widthScalePct = 67;
     public int popupDurationSec = 4;
 
     public static IslandConfig load(Context ctx) {
@@ -45,8 +46,9 @@ public class IslandConfig {
             c.hideInLandscape = sp.getBoolean("hideInLandscape", true);
             c.showOnLockscreen = sp.getBoolean("showOnLockscreen", true);
             c.topMarginDp = sp.getInt("topMarginDp", 7);
-            c.compactHeightDp = sp.getInt("compactHeightDp", 33);
-            c.cutoutGapDp = sp.getInt("cutoutGapDp", 42);
+            c.compactHeightDp = sp.getInt("compactHeightDp", 30);
+            c.cutoutGapDp = sp.getInt("cutoutGapDp", 34);
+            c.widthScalePct = sp.getInt("widthScalePct", 67);
             c.popupDurationSec = sp.getInt("popupDurationSec", 4);
         } catch (Throwable ignored) {
         }
@@ -71,6 +73,7 @@ public class IslandConfig {
                     .putInt("topMarginDp", topMarginDp)
                     .putInt("compactHeightDp", compactHeightDp)
                     .putInt("cutoutGapDp", cutoutGapDp)
+                    .putInt("widthScalePct", widthScalePct)
                     .putInt("popupDurationSec", popupDurationSec)
                     .apply();
         } catch (Throwable ignored) {
@@ -94,6 +97,7 @@ public class IslandConfig {
         i.putExtra("topMarginDp", topMarginDp);
         i.putExtra("compactHeightDp", compactHeightDp);
         i.putExtra("cutoutGapDp", cutoutGapDp);
+        i.putExtra("widthScalePct", widthScalePct);
         i.putExtra("popupDurationSec", popupDurationSec);
         return i;
     }
@@ -115,6 +119,7 @@ public class IslandConfig {
             c.topMarginDp = fallback.topMarginDp;
             c.compactHeightDp = fallback.compactHeightDp;
             c.cutoutGapDp = fallback.cutoutGapDp;
+            c.widthScalePct = fallback.widthScalePct;
             c.popupDurationSec = fallback.popupDurationSec;
         }
         if (i == null) return c;
@@ -132,6 +137,7 @@ public class IslandConfig {
         c.topMarginDp = i.getIntExtra("topMarginDp", c.topMarginDp);
         c.compactHeightDp = i.getIntExtra("compactHeightDp", c.compactHeightDp);
         c.cutoutGapDp = i.getIntExtra("cutoutGapDp", c.cutoutGapDp);
+        c.widthScalePct = i.getIntExtra("widthScalePct", c.widthScalePct);
         c.popupDurationSec = i.getIntExtra("popupDurationSec", c.popupDurationSec);
         return c;
     }

@@ -41,7 +41,7 @@ import java.util.Locale;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.0.0";
+    private static final String VERSION = "1.0.1";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
@@ -252,13 +252,16 @@ public class MainActivity extends Activity {
 
         root.addView(makeSectionHeader("挖孔位置与尺寸微调（拖动即时生效）"));
         LinearLayout geoCard = makeCard(0x14808080);
+        addSlider(geoCard, "灵动岛宽度比例 (%)", 55, 100, islandConfig.widthScalePct, new OnSlide() {
+            public void onSlide(int val) { islandConfig.widthScalePct = val; pushIslandConfig(); }
+        });
         addSlider(geoCard, "顶部垂直偏移 (dp)", 0, 24, islandConfig.topMarginDp, new OnSlide() {
             public void onSlide(int val) { islandConfig.topMarginDp = val; pushIslandConfig(); }
         });
-        addSlider(geoCard, "收起胶囊高度 (dp)", 26, 44, islandConfig.compactHeightDp, new OnSlide() {
+        addSlider(geoCard, "收起胶囊高度 (dp)", 24, 40, islandConfig.compactHeightDp, new OnSlide() {
             public void onSlide(int val) { islandConfig.compactHeightDp = val; pushIslandConfig(); }
         });
-        addSlider(geoCard, "居中挖孔避让间距 (dp)", 28, 68, islandConfig.cutoutGapDp, new OnSlide() {
+        addSlider(geoCard, "居中挖孔避让间距 (dp)", 24, 56, islandConfig.cutoutGapDp, new OnSlide() {
             public void onSlide(int val) { islandConfig.cutoutGapDp = val; pushIslandConfig(); }
         });
         addSlider(geoCard, "消息弹岛停留时长 (秒)", 2, 10, islandConfig.popupDurationSec, new OnSlide() {
