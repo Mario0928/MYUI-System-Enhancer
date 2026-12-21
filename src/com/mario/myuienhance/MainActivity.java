@@ -1,0 +1,770 @@
+package com.mario.myuienhance;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.mario.myuienhance.camera.MotoLivePhotoHook;
+import com.mario.myuienhance.island.IslandConfig;
+import com.xiaodi.tripsync.TripModel;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * myui系统增强 - 统一控制中心
+ * 作者: Mario
+ */
+public class MainActivity extends Activity {
+    private static final String VERSION = "1.0.0";
+    private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
+
+    private IslandConfig islandConfig;
+    private SharedPreferences camPrefs;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private BroadcastReceiver pongReceiver;
+    private boolean islandActive = false;
+
+    private int activeTab = 0; // 0=灵动岛, 1=实况相机, 2=行程同步
+    private final TextView[] tabBtns = new TextView[3];
+    private final View[] tabPages = new View[3];
+
+    // Island tab refs
+    private LinearLayout islandStatusCard;
+    private TextView islandStatusTitle;
+    private TextView islandStatusSub;
+
+    // TripSync tab refs
+    private Button syncButton;
+    private TextView tripDaemonBadge;
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        islandConfig = IslandConfig.load(this);
+        camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+
+        // Header + Tab bar
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(18), dp(16), dp(18), dp(10));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.BOTTOM);
+
+        TextView appTitle = new TextView(this);
+        appTitle.setText("myui系统增强");
+        appTitle.setTextSize(23f);
+        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        titleRow.addView(appTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView authorTag = new TextView(this);
+        authorTag.setText("v" + VERSION + " · 作者 Mario");
+        authorTag.setTextSize(12f);
+        authorTag.setAlpha(0.68f);
+        titleRow.addView(authorTag);
+        header.addView(titleRow);
+
+        // Segmented 3-tab bar
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable tbBg = new GradientDrawable();
+        tbBg.setCornerRadius(dp(14));
+        tbBg.setColor(0x18808080);
+        tabBar.setBackground(tbBg);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.topMargin = dp(12);
+
+        String[] names = new String[] { "灵动岛", "实况相机", "行程同步" };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView tv = new TextView(this);
+            tv.setText(names[i]);
+            tv.setTextSize(13.5f);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(8), dp(9), dp(8), dp(9));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { selectTab(idx); }
+            });
+            tabBtns[i] = tv;
+            tabBar.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        header.addView(tabBar, tbLp);
+        outer.addView(header);
+
+        // Content container
+        FrameLayout contentFrame = new FrameLayout(this);
+        tabPages[0] = buildIslandTab();
+        tabPages[1] = buildCameraTab();
+        tabPages[2] = buildTripSyncTab();
+        for (View p : tabPages) {
+            contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        outer.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(outer);
+        selectTab(0);
+        registerPongReceiver();
+    }
+
+    private void selectTab(int idx) {
+        activeTab = idx;
+        for (int i = 0; i < 3; i++) {
+            boolean sel = (i == idx);
+            tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(11));
+            bg.setColor(sel ? 0xFF0F766E : 0x00000000);
+            tabBtns[i].setBackground(bg);
+            tabBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xAA888888);
+        }
+        if (idx == 0) pingSystemUI();
+        if (idx == 2) checkTripDaemonAsync();
+    }
+
+    // ==================== TAB 0: 灵动岛 ====================
+    private View buildIslandTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        islandStatusCard = makeCard(0xFF1F2937);
+        islandStatusTitle = new TextView(this);
+        islandStatusTitle.setText("正在检测 SystemUI 灵动岛状态...");
+        islandStatusTitle.setTextColor(0xFFFFFFFF);
+        islandStatusTitle.setTextSize(15.5f);
+        islandStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        islandStatusCard.addView(islandStatusTitle);
+
+        islandStatusSub = new TextView(this);
+        islandStatusSub.setText("请在 LSPosed 中启用「myui系统增强」并勾选「系统界面 (com.android.systemui)」。");
+        islandStatusSub.setTextColor(0xCCFFFFFF);
+        islandStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        islandStatusCard.addView(islandStatusSub, slp);
+        root.addView(islandStatusCard);
+
+        root.addView(makeSectionHeader("实时效果预览（点击立即在挖孔处弹岛）"));
+        LinearLayout testCard = makeCard(0x14808080);
+
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setOrientation(LinearLayout.HORIZONTAL);
+        r1.addView(makeTestBtn("音乐岛", "music", 0xFF059669));
+        r1.addView(makeTestBtn("秒表", "stopwatch", 0xFF0284C7));
+        r1.addView(makeTestBtn("倒计时", "timer", 0xFFD97706));
+        testCard.addView(r1);
+
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = dp(8);
+        r2.addView(makeTestBtn("录音机", "record", 0xFFDC2626));
+        r2.addView(makeTestBtn("外卖岛", "delivery", 0xFFEA580C));
+        r2.addView(makeTestBtn("微信消息", "wechat", 0xFF16A34A));
+        testCard.addView(r2, r2Lp);
+
+        LinearLayout r3 = new LinearLayout(this);
+        r3.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r3Lp.topMargin = dp(8);
+        r3.addView(makeTestBtn("快充动画", "charge", 0xFF10B981));
+        r3.addView(makeTestBtn("蓝牙耳机", "buds", 0xFF2563EB));
+        r3.addView(makeTestBtn("立即隐藏", "hide", 0xFF4B5563));
+        testCard.addView(r3, r3Lp);
+        root.addView(testCard);
+
+        root.addView(makeSectionHeader("场景开关"));
+        LinearLayout featCard = makeCard(0x14808080);
+        addSwitch(featCard, "灵动岛总开关", islandConfig.enabled, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enabled = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "音乐 / 媒体播放胶囊（音波 + 切歌控制）", islandConfig.enableMusic, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableMusic = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "秒表 / 倒计时计时器（实时走表 + 快捷控制）", islandConfig.enableTimer, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableTimer = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "录音机实时胶囊（呼吸红点 + 计时 + 暂停/保存）", islandConfig.enableRecording, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableRecording = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "新消息弹岛（微信 / QQ / 短信等）", islandConfig.enableNotifications, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableNotifications = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "持续实时任务（外卖 / 打车 / 导航 / 通话）", islandConfig.enableOngoing, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableOngoing = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "插拔充电动画（TurboPower 闪充提示）", islandConfig.enableCharging, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableCharging = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "蓝牙耳机连接与电量弹窗", islandConfig.enableBluetooth, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableBluetooth = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "静音 / 震动 / 响铃切换提示", islandConfig.enableRinger, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.enableRinger = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "横屏游戏 / 视频时自动隐藏", islandConfig.hideInLandscape, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.hideInLandscape = v; pushIslandConfig(); }
+        });
+        addSwitch(featCard, "锁屏界面显示灵动岛", islandConfig.showOnLockscreen, new OnToggle() {
+            public void onToggle(boolean v) { islandConfig.showOnLockscreen = v; pushIslandConfig(); }
+        });
+        root.addView(featCard);
+
+        root.addView(makeSectionHeader("挖孔位置与尺寸微调（拖动即时生效）"));
+        LinearLayout geoCard = makeCard(0x14808080);
+        addSlider(geoCard, "顶部垂直偏移 (dp)", 0, 24, islandConfig.topMarginDp, new OnSlide() {
+            public void onSlide(int val) { islandConfig.topMarginDp = val; pushIslandConfig(); }
+        });
+        addSlider(geoCard, "收起胶囊高度 (dp)", 26, 44, islandConfig.compactHeightDp, new OnSlide() {
+            public void onSlide(int val) { islandConfig.compactHeightDp = val; pushIslandConfig(); }
+        });
+        addSlider(geoCard, "居中挖孔避让间距 (dp)", 28, 68, islandConfig.cutoutGapDp, new OnSlide() {
+            public void onSlide(int val) { islandConfig.cutoutGapDp = val; pushIslandConfig(); }
+        });
+        addSlider(geoCard, "消息弹岛停留时长 (秒)", 2, 10, islandConfig.popupDurationSec, new OnSlide() {
+            public void onSlide(int val) { islandConfig.popupDurationSec = val; pushIslandConfig(); }
+        });
+
+        Button resetBtn = new Button(this);
+        resetBtn.setText("恢复摩托罗拉挖孔推荐默认值");
+        resetBtn.setAllCaps(false);
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                islandConfig = new IslandConfig();
+                pushIslandConfig();
+                recreate();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        geoCard.addView(resetBtn, rlp);
+        root.addView(geoCard);
+
+        return scroll;
+    }
+
+    // ==================== TAB 1: 实况相机 ====================
+    private View buildCameraTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        LinearLayout hero = makeCard(0xFF1E3A5F);
+        TextView hTitle = new TextView(this);
+        hTitle.setText("Moto 原生实况照片（动态照片）");
+        hTitle.setTextColor(0xFFFFFFFF);
+        hTitle.setTextSize(16.5f);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hero.addView(hTitle);
+
+        TextView hSub = new TextView(this);
+        hSub.setText("通过 LSPosed 动态解锁 MotCamera5 内置的 ActivePhoto 引擎（best-shot-video），为全焦段传感器启用标准 Google MotionPhoto V1 实况照片，系统相册原生支持实况播放与编辑。");
+        hSub.setTextColor(0xD8FFFFFF);
+        hSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsLp.topMargin = dp(6);
+        hero.addView(hSub, hsLp);
+
+        Button openCam = new Button(this);
+        openCam.setText("打开系统相机验证");
+        openCam.setAllCaps(false);
+        openCam.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent li = getPackageManager().getLaunchIntentForPackage("com.motorola.camera5");
+                    if (li != null) startActivity(li);
+                    else Toast.makeText(MainActivity.this, "未找到系统相机 (com.motorola.camera5)", Toast.LENGTH_SHORT).show();
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "打开失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams ocLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ocLp.topMargin = dp(12);
+        hero.addView(openCam, ocLp);
+        root.addView(hero);
+
+        root.addView(makeSectionHeader("实况参数配置（修改后强停重开相机生效）"));
+        LinearLayout cfgCard = makeCard(0x14808080);
+
+        final boolean[] liveEnabled = new boolean[] { camPrefs.getBoolean("live_photo_enabled", true) };
+        final int[] preDs = new int[] { camPrefs.getInt("pre_capture_ds", 15) };
+        final int[] postDs = new int[] { camPrefs.getInt("post_capture_ds", 15) };
+
+        addSwitch(cfgCard, "开启系统相机实况照片解锁", liveEnabled[0], new OnToggle() {
+            public void onToggle(boolean v) {
+                liveEnabled[0] = v;
+                pushCameraConfig(liveEnabled[0], preDs[0], postDs[0]);
+            }
+        });
+        addDeciSlider(cfgCard, "快门前录制时长 (秒)", 5, 25, preDs[0], new OnSlide() {
+            public void onSlide(int val) {
+                preDs[0] = val;
+                pushCameraConfig(liveEnabled[0], preDs[0], postDs[0]);
+            }
+        });
+        addDeciSlider(cfgCard, "快门后录制时长 (秒)", 5, 25, postDs[0], new OnSlide() {
+            public void onSlide(int val) {
+                postDs[0] = val;
+                pushCameraConfig(liveEnabled[0], preDs[0], postDs[0]);
+            }
+        });
+        root.addView(cfgCard);
+
+        LinearLayout noteCard = makeCard(0x14808080);
+        TextView note = new TextView(this);
+        note.setText("使用说明：\n1. 在 LSPosed 作用域中确认勾选「相机 (com.motorola.camera5)」；\n2. 打开系统相机 → 在顶部快捷控制栏点开「动态照片」图标即可拍摄；\n3. 成片文件名带 _MP.jpg，可在自带相册直接以「实况照片」播放、选封面帧或导出视频。");
+        note.setTextSize(12.5f);
+        note.setAlpha(0.85f);
+        note.setLineSpacing(dp(3), 1f);
+        noteCard.addView(note);
+        root.addView(noteCard);
+
+        return scroll;
+    }
+
+    // ==================== TAB 2: 行程同步 ====================
+    private View buildTripSyncTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        LinearLayout hero = makeCard(0xFF173A36);
+        TextView title = new TextView(this);
+        title.setText("摩托行程同步 · AI 出行");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        hero.addView(title);
+
+        final TextView status = new TextView(this);
+        status.setText(getPreferences(0).getString("lastManual", "尚未手动同步"));
+        status.setTextColor(0xFFCEE2D9);
+        status.setTextSize(13f);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(6);
+        hero.addView(status, stLp);
+
+        tripDaemonBadge = new TextView(this);
+        tripDaemonBadge.setText("后台守护进程：检测中...");
+        tripDaemonBadge.setTextColor(0xFFA7F3D0);
+        tripDaemonBadge.setTextSize(12f);
+        LinearLayout.LayoutParams dmLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dmLp.topMargin = dp(4);
+        hero.addView(tripDaemonBadge, dmLp);
+
+        syncButton = new Button(this);
+        syncButton.setText("立即同步到 AI 出行");
+        syncButton.setTextColor(0xFF173A36);
+        syncButton.setTextSize(15f);
+        syncButton.setTypeface(Typeface.DEFAULT_BOLD);
+        syncButton.setAllCaps(false);
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setCornerRadius(dp(12));
+        btnBg.setColor(0xFFC4EED8);
+        syncButton.setBackground(btnBg);
+        syncButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runTripSyncOnce(status); }
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        sbLp.topMargin = dp(14);
+        hero.addView(syncButton, sbLp);
+        root.addView(hero);
+
+        root.addView(makeSectionHeader("行程来源"));
+        LinearLayout srcCard = makeCard(0x14808080);
+        addTripSourceRow(srcCard, "铁", "铁路 12306", "刷新「本人车票」后自动同步车次、座位与席别；发车前 6 小时每 15 分钟自动复查检票口。", 0x3326654F, 0xFF34D399);
+        View divider = new View(this);
+        divider.setBackgroundColor(0x22808080);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        dlp.topMargin = dp(8);
+        dlp.bottomMargin = dp(8);
+        srcCard.addView(divider, dlp);
+        addTripSourceRow(srcCard, "航", "航旅纵横", "刷新「行程」后自动同步航班号、起降时间与机场航站楼信息。", 0x33355D87, 0xFF60A5FA);
+        root.addView(srcCard);
+
+        Button help = new Button(this);
+        help.setText("行程同步说明 · 内核 v" + TripModel.VERSION);
+        help.setAllCaps(false);
+        help.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("启用行程同步")
+                        .setMessage("1. 在 LSPosed 中启用「myui系统增强」，确保作用域已勾选「AI 出行 (com.motorola.cn.smartservice)」；\n2. 后台自动同步依赖 /data/adb/tripsync 守护进程与 KernelSU Root 权限；\n3. 手动点击「立即同步」需在 KernelSU 中授予本应用 Root 权限。")
+                        .setPositiveButton("知道了", null)
+                        .show();
+            }
+        });
+        root.addView(help);
+
+        return scroll;
+    }
+
+    private void addTripSourceRow(LinearLayout parent, String mark, String name, String desc, int tint, int color) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+
+        TextView icon = new TextView(this);
+        icon.setText(mark);
+        icon.setTextSize(16f);
+        icon.setTextColor(color);
+        icon.setTypeface(Typeface.DEFAULT_BOLD);
+        icon.setGravity(Gravity.CENTER);
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setCornerRadius(dp(12));
+        ibg.setColor(tint);
+        icon.setBackground(ibg);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(12);
+
+        TextView nTv = new TextView(this);
+        nTv.setText(name);
+        nTv.setTextSize(15f);
+        nTv.setTypeface(Typeface.DEFAULT_BOLD);
+        copy.addView(nTv);
+
+        TextView dTv = new TextView(this);
+        dTv.setText(desc);
+        dTv.setTextSize(12.5f);
+        dTv.setAlpha(0.75f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(2);
+        copy.addView(dTv, dLp);
+
+        row.addView(copy, clp);
+        parent.addView(row);
+    }
+
+    private void checkTripDaemonAsync() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean running = false;
+                try {
+                    Process p = new ProcessBuilder("su", "-c", "pid=$(cat /data/adb/tripsync/daemon.pid 2>/dev/null); [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null && echo RUNNING").start();
+                    BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+                    String line = r.readLine();
+                    p.waitFor();
+                    running = line != null && line.contains("RUNNING");
+                } catch (Throwable ignored) {}
+                final boolean ok = running;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (tripDaemonBadge != null) {
+                            tripDaemonBadge.setText(ok ? "后台守护进程：运行中 ✓ (/data/adb/tripsync)" : "后台守护进程：未检测到或未授予本应用 Root");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void runTripSyncOnce(final TextView status) {
+        syncButton.setEnabled(false);
+        status.setText("正在发送同步请求…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder sb = new StringBuilder();
+                int code = -1;
+                try {
+                    Process p = new ProcessBuilder("su", "-c", "sh " + SYNC_ONCE).redirectErrorStream(true).start();
+                    BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+                    String line;
+                    while ((line = r.readLine()) != null) sb.append(line).append('\n');
+                    code = p.waitFor();
+                } catch (Exception e) {
+                    sb.append("failed: ").append(e);
+                }
+                final String text = sb.toString();
+                final int exit = code;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String stamp = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date());
+                        String result = stamp + (exit == 0 ? "  ·  同步请求已发送" : "  ·  同步请求失败");
+                        getPreferences(0).edit().putString("lastManual", result).apply();
+                        if (isFinishing() || isDestroyed()) return;
+                        syncButton.setEnabled(true);
+                        status.setText(result);
+                        if (exit != 0) {
+                            Toast.makeText(MainActivity.this, "同步脚本未成功（exit " + exit + "）", Toast.LENGTH_LONG).show();
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("同步输出")
+                                    .setMessage(text.trim().length() == 0 ? "(无输出，exit " + exit + ")" : text.trim())
+                                    .setPositiveButton("好的", null)
+                                    .show();
+                        }
+                    }
+                });
+            }
+        }, "MYUI-TripSync-once").start();
+    }
+
+    // ==================== Lifecycle & IPC ====================
+    @Override
+    protected void onResume() {
+        super.onResume();
+        pingSystemUI();
+        if (activeTab == 2) checkTripDaemonAsync();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (pongReceiver != null) {
+            try { unregisterReceiver(pongReceiver); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void registerPongReceiver() {
+        pongReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent != null && IslandConfig.ACTION_PONG.equals(intent.getAction())) {
+                    islandActive = true;
+                    updateIslandStatusUi(true);
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter(IslandConfig.ACTION_PONG);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(pongReceiver, f);
+    }
+
+    private void pingSystemUI() {
+        islandActive = false;
+        Intent ping = new Intent(IslandConfig.ACTION_PING);
+        ping.setPackage("com.android.systemui");
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!islandActive) updateIslandStatusUi(false);
+            }
+        }, 900L);
+    }
+
+    private void updateIslandStatusUi(boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(active ? 0xFF065F46 : 0xFF7F1D1D);
+        islandStatusCard.setBackground(bg);
+        if (active) {
+            islandStatusTitle.setText("SystemUI 灵动岛已激活运行中 ✓");
+            islandStatusSub.setText("支持音乐、秒表/倒计时、录音机、消息、外卖、快充与蓝牙耳机；点击下方按钮立即测试。");
+        } else {
+            islandStatusTitle.setText("灵动岛尚未在 SystemUI 生效");
+            islandStatusSub.setText("请打开 LSPosed → 模块 → 启用「myui系统增强」并勾选 系统界面 / 相机 / AI 出行，然后重启系统界面。");
+        }
+    }
+
+    private void pushIslandConfig() {
+        islandConfig.save(this);
+        sendBroadcast(islandConfig.toBroadcastIntent());
+    }
+
+    private void pushCameraConfig(boolean enabled, int preDs, int postDs) {
+        camPrefs.edit()
+                .putBoolean("live_photo_enabled", enabled)
+                .putInt("pre_capture_ds", preDs)
+                .putInt("post_capture_ds", postDs)
+                .apply();
+        Intent i = new Intent(MotoLivePhotoHook.ACTION_CAMERA_CONFIG);
+        i.setPackage("com.motorola.camera5");
+        i.putExtra("live_photo_enabled", enabled);
+        i.putExtra("pre_capture_ds", preDs);
+        i.putExtra("post_capture_ds", postDs);
+        sendBroadcast(i);
+    }
+
+    private void sendTest(String scene) {
+        Intent i = new Intent(IslandConfig.ACTION_TEST);
+        i.setPackage("com.android.systemui");
+        i.putExtra("scene", scene);
+        sendBroadcast(i);
+    }
+
+    // ==================== UI Helpers ====================
+    private LinearLayout makeCard(int color) {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(color);
+        ll.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        ll.setLayoutParams(lp);
+        return ll;
+    }
+
+    private TextView makeSectionHeader(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setAlpha(0.75f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(6);
+        lp.leftMargin = dp(4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private View makeTestBtn(String label, final String scene, int color) {
+        TextView btn = new TextView(this);
+        btn.setText(label);
+        btn.setTextColor(0xFFFFFFFF);
+        btn.setTextSize(12.5f);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(6), dp(10), dp(6), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(color);
+        btn.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(4);
+        btn.setLayoutParams(lp);
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sendTest(scene); }
+        });
+        return btn;
+    }
+
+    private interface OnToggle { void onToggle(boolean v); }
+    private interface OnSlide { void onSlide(int val); }
+
+    private void addSwitch(LinearLayout parent, String title, boolean checked, final OnToggle cb) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextSize(13.5f);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) { cb.onToggle(isChecked); }
+        });
+        row.addView(sw);
+        parent.addView(row);
+    }
+
+    private void addSlider(LinearLayout parent, final String title, final int min, int max, int current, final OnSlide cb) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, dp(5), 0, dp(5));
+
+        final TextView label = new TextView(this);
+        label.setText(title + "：" + current);
+        label.setTextSize(13f);
+        wrap.addView(label);
+
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(Math.max(0, Math.min(max - min, current - min)));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = min + progress;
+                label.setText(title + "：" + val);
+                if (fromUser) cb.onSlide(val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        wrap.addView(sb);
+        parent.addView(wrap);
+    }
+
+    private void addDeciSlider(LinearLayout parent, final String title, final int minDs, int maxDs, int currentDs, final OnSlide cb) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, dp(5), 0, dp(5));
+
+        final TextView label = new TextView(this);
+        label.setText(String.format(Locale.US, "%s：%.1f 秒", title, currentDs / 10.0));
+        label.setTextSize(13f);
+        wrap.addView(label);
+
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(maxDs - minDs);
+        sb.setProgress(Math.max(0, Math.min(maxDs - minDs, currentDs - minDs)));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = minDs + progress;
+                label.setText(String.format(Locale.US, "%s：%.1f 秒", title, val / 10.0));
+                if (fromUser) cb.onSlide(val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        wrap.addView(sb);
+        parent.addView(wrap);
+    }
+}

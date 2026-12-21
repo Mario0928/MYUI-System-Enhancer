@@ -1,0 +1,23 @@
+# Build outputs & local artifacts
+build/
+dist/
+tools/
+*.apk
+*.idsig
+*.dex
+*.jar
+*.class
+
+# Signing keys & local secrets (NEVER commit)
+*.p12
+*.jks
+*.keystore
+*.pem
+*.key
+
+# IDE & OS metadata
+.idea/
+.gradle/
+.vscode/
+.DS_Store
+Thumbs.db
