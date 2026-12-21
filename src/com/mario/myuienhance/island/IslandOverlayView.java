@@ -595,8 +595,8 @@ public class IslandOverlayView {
         expandedLiveClock = null;
         expandedTimerBar = null;
 
-        int topSafePad = dp(Math.max(24, config.compactHeightDp - 4));
-        expandedLayout.setPadding(dp(12), topSafePad, dp(12), dp(12));
+        int topSafePad = dp(Math.max(26, config.compactHeightDp - 2));
+        expandedLayout.setPadding(dp(16), topSafePad, dp(16), dp(14));
 
         if (item.type == IslandItem.TYPE_MUSIC) {
             buildExpandedMusic(item);
@@ -625,20 +625,20 @@ public class IslandOverlayView {
 
         ImageView badge = new ImageView(ctx);
         badge.setImageBitmap(createBadgeBitmap(item));
-        topRow.addView(badge, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        topRow.addView(badge, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
         LinearLayout info = new LinearLayout(ctx);
         info.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ilp.leftMargin = dp(8);
+        ilp.leftMargin = dp(10);
 
         String defaultTitle = item.isCountDown
-                ? (item.timerRunning ? "倒计时" : "已暂停")
-                : (item.timerRunning ? "秒表计时" : "已暂停");
+                ? (item.timerRunning ? "倒计时进行中" : "倒计时已暂停")
+                : (item.timerRunning ? "秒表计时中" : "秒表已暂停");
         TextView titleTv = new TextView(ctx);
         titleTv.setText(TextUtils.isEmpty(item.title) ? defaultTitle : item.title);
         titleTv.setTextColor(0xFFFFFFFF);
-        titleTv.setTextSize(13f);
+        titleTv.setTextSize(14f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleTv.setSingleLine(true);
         info.addView(titleTv);
@@ -647,7 +647,7 @@ public class IslandOverlayView {
             TextView subTv = new TextView(ctx);
             subTv.setText(item.subtitle);
             subTv.setTextColor(0x99FFFFFF);
-            subTv.setTextSize(11f);
+            subTv.setTextSize(12f);
             subTv.setSingleLine(true);
             info.addView(subTv);
         }
@@ -655,7 +655,7 @@ public class IslandOverlayView {
 
         expandedLiveClock = new TextView(ctx);
         expandedLiveClock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        expandedLiveClock.setTextSize(19f);
+        expandedLiveClock.setTextSize(23f);
         expandedLiveClock.setTextColor(item.timerRunning ? item.accentColor : 0xFFD4D4D8);
         topRow.addView(expandedLiveClock);
 
@@ -685,24 +685,24 @@ public class IslandOverlayView {
 
         RecDotView dot = new RecDotView(ctx);
         dot.setActive(item.recordingActive);
-        topRow.addView(dot, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        topRow.addView(dot, new LinearLayout.LayoutParams(dp(26), dp(26)));
 
         LinearLayout info = new LinearLayout(ctx);
         info.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ilp.leftMargin = dp(8);
+        ilp.leftMargin = dp(10);
 
         TextView titleTv = new TextView(ctx);
         titleTv.setText(item.recordingActive ? "正在录音" : "录音已暂停");
         titleTv.setTextColor(item.recordingActive ? 0xFFFCA5A5 : 0xFFFCD34D);
-        titleTv.setTextSize(13f);
+        titleTv.setTextSize(14f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         info.addView(titleTv);
 
         TextView subTv = new TextView(ctx);
         subTv.setText(!TextUtils.isEmpty(item.subtitle) ? item.subtitle : (TextUtils.isEmpty(item.appLabel) ? "录音机" : item.appLabel));
         subTv.setTextColor(0x99FFFFFF);
-        subTv.setTextSize(11f);
+        subTv.setTextSize(12f);
         subTv.setSingleLine(true);
         info.addView(subTv);
         topRow.addView(info, ilp);
@@ -710,13 +710,13 @@ public class IslandOverlayView {
         expandedEq = new EqualizerView(ctx);
         expandedEq.setBarColor(item.recordingActive ? 0xFFEF4444 : 0xFFF59E0B);
         expandedEq.setPlaying(item.recordingActive);
-        topRow.addView(expandedEq, new LinearLayout.LayoutParams(dp(20), dp(15)));
+        topRow.addView(expandedEq, new LinearLayout.LayoutParams(dp(24), dp(18)));
 
         expandedLayout.addView(topRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         expandedLiveClock = new TextView(ctx);
         expandedLiveClock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        expandedLiveClock.setTextSize(22f);
+        expandedLiveClock.setTextSize(26f);
         expandedLiveClock.setTextColor(0xFFFFFFFF);
         expandedLiveClock.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -833,18 +833,18 @@ public class IslandOverlayView {
         if (item.artwork != null) art.setImageBitmap(item.artwork);
         else if (item.iconDrawable != null) art.setImageDrawable(item.iconDrawable);
         else art.setImageBitmap(createBadgeBitmap(item));
-        topRow.addView(art, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        topRow.addView(art, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         LinearLayout texts = new LinearLayout(ctx);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        tlp.rightMargin = dp(8);
+        tlp.leftMargin = dp(12);
+        tlp.rightMargin = dp(10);
 
         TextView titleTv = new TextView(ctx);
         titleTv.setText(TextUtils.isEmpty(item.title) ? "正在播放" : item.title);
         titleTv.setTextColor(0xFFFFFFFF);
-        titleTv.setTextSize(13.5f);
+        titleTv.setTextSize(14.5f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -854,7 +854,7 @@ public class IslandOverlayView {
         String sub = !TextUtils.isEmpty(item.subtitle) ? item.subtitle : (item.appLabel != null ? item.appLabel : "媒体播放");
         subTv.setText(sub);
         subTv.setTextColor(0xA6FFFFFF);
-        subTv.setTextSize(11.5f);
+        subTv.setTextSize(12.5f);
         subTv.setSingleLine(true);
         subTv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -946,10 +946,10 @@ public class IslandOverlayView {
 
     private View makeMediaButton(final String kind, View.OnClickListener listener) {
         FrameLayout btn = new FrameLayout(ctx);
-        int sz = kind.equals("play") || kind.equals("pause") ? dp(38) : dp(33);
+        int sz = kind.equals("play") || kind.equals("pause") ? dp(44) : dp(38);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-        lp.leftMargin = dp(10);
-        lp.rightMargin = dp(10);
+        lp.leftMargin = dp(16);
+        lp.rightMargin = dp(16);
         btn.setLayoutParams(lp);
 
         GradientDrawable bg = new GradientDrawable();
@@ -1022,12 +1022,12 @@ public class IslandOverlayView {
         if (item.artwork != null) icon.setImageBitmap(item.artwork);
         else if (item.iconDrawable != null) icon.setImageDrawable(item.iconDrawable);
         else icon.setImageBitmap(createBadgeBitmap(item));
-        row.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout texts = new LinearLayout(ctx);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
+        tlp.leftMargin = dp(12);
 
         LinearLayout headerLine = new LinearLayout(ctx);
         headerLine.setOrientation(LinearLayout.HORIZONTAL);
@@ -1137,12 +1137,12 @@ public class IslandOverlayView {
 
         ImageView icon = new ImageView(ctx);
         icon.setImageBitmap(createBadgeBitmap(item));
-        row.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout texts = new LinearLayout(ctx);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
+        tlp.leftMargin = dp(12);
 
         TextView title = new TextView(ctx);
         title.setText(TextUtils.isEmpty(item.title) ? "蓝牙音频已连接" : item.title);
@@ -1192,15 +1192,15 @@ public class IslandOverlayView {
         TextView tv = new TextView(ctx);
         tv.setText(label);
         tv.setTextColor(textColor);
-        tv.setTextSize(11.5f);
+        tv.setTextSize(12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(10), dp(5), dp(10), dp(5));
+        tv.setPadding(dp(12), dp(6), dp(12), dp(6));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
+        bg.setCornerRadius(dp(14));
         bg.setColor(0x1EFFFFFF);
         tv.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(6);
+        lp.leftMargin = dp(8);
         tv.setLayoutParams(lp);
         tv.setOnClickListener(listener);
         return tv;
@@ -1263,17 +1263,15 @@ public class IslandOverlayView {
         float targetH;
         float targetR;
 
-        float scale = Math.max(0.55f, Math.min(1.0f, config.widthScalePct / 100f));
-
         if (expanded) {
-            float fullExpandedW = Math.min(dp(360), screenW - dp(24));
-            targetW = Math.max(dp(224), Math.min(fullExpandedW, fullExpandedW * scale));
+            targetW = Math.min(dp(360), screenW - dp(24));
             int wSpec = View.MeasureSpec.makeMeasureSpec((int) targetW, View.MeasureSpec.EXACTLY);
             int hSpec = View.MeasureSpec.makeMeasureSpec(dp(320), View.MeasureSpec.AT_MOST);
             expandedLayout.measure(wSpec, hSpec);
-            targetH = Math.max(dp(86), expandedLayout.getMeasuredHeight());
-            targetR = dp(24);
+            targetH = Math.max(dp(96), expandedLayout.getMeasuredHeight());
+            targetR = dp(28);
         } else {
+            float scale = Math.max(0.55f, Math.min(1.0f, config.widthScalePct / 100f));
             int iconDp = Math.max(16, config.compactHeightDp - 11);
             int leftSlotDp = 6 + iconDp + 4;
             int rightSlotDp = 24;

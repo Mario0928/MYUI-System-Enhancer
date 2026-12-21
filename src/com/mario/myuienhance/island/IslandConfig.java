@@ -24,10 +24,10 @@ public class IslandConfig {
     public boolean showOnLockscreen = true;
 
     // Geometry tuned for Motorola centered punch-hole (1080x2400)
-    public int topMarginDp = 7;
-    public int compactHeightDp = 30;
+    public int topMarginDp = 10;
+    public int compactHeightDp = 27;
     public int cutoutGapDp = 34;
-    public int widthScalePct = 67;
+    public int widthScalePct = 63;
     public int popupDurationSec = 4;
 
     public static IslandConfig load(Context ctx) {
@@ -45,10 +45,10 @@ public class IslandConfig {
             c.enableRinger = sp.getBoolean("enableRinger", true);
             c.hideInLandscape = sp.getBoolean("hideInLandscape", true);
             c.showOnLockscreen = sp.getBoolean("showOnLockscreen", true);
-            c.topMarginDp = sp.getInt("topMarginDp", 7);
-            c.compactHeightDp = sp.getInt("compactHeightDp", 30);
+            c.topMarginDp = sp.getInt("topMarginDp", 10);
+            c.compactHeightDp = sp.getInt("compactHeightDp", 27);
             c.cutoutGapDp = sp.getInt("cutoutGapDp", 34);
-            c.widthScalePct = sp.getInt("widthScalePct", 67);
+            c.widthScalePct = sp.getInt("widthScalePct", 63);
             c.popupDurationSec = sp.getInt("popupDurationSec", 4);
         } catch (Throwable ignored) {
         }
