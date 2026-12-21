@@ -6,7 +6,7 @@
     [string]$StorePass = $(if ($env:MYUI_STOREPASS) { $env:MYUI_STOREPASS } else { "myuienhance" }),
     [string]$KeyAlias = $(if ($env:MYUI_KEYALIAS) { $env:MYUI_KEYALIAS } else { "mario" }),
     [string]$CopyTo = $(if ($env:MYUI_COPY_TO) { $env:MYUI_COPY_TO } else { "" }),
-    [string]$Version = "1.1.1"
+    [string]$Version = "1.2.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,7 +31,7 @@ foreach ($req in @($aapt2, $zipalign, $androidJar, $xposedApi, $ecjJar, $dxJar, 
 }
 
 Remove-Item -Recurse -Force $build -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path "$build\classes","$build\dex","$build\engine_cls\com\xiaodi\tripsync","$build\res_flat","$build\signer_cls","$proj\dist" | Out-Null
+New-Item -ItemType Directory -Force -Path "$build\gen","$build\classes","$build\dex","$build\engine_cls\com\xiaodi\tripsync","$build\res_flat","$build\signer_cls","$proj\dist" | Out-Null
 
 # 1. Compile ApkSignHelper
 & $java -jar $ecjJar -8 -cp $apksigJar -d "$build\signer_cls" "$proj\scripts\ApkSignHelper.java"
@@ -43,16 +43,25 @@ if (-not (Test-Path $Keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
 
-# 3. Compile all Java sources
-$sources = Get-ChildItem "$proj\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName }
+# 3. Compile resources & link APK + generate R.java (before Java compile so AppWidget can use R.*)
+& $aapt2 compile --dir "$proj\res" -o "$build\res_flat\res.zip"
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
+
+& $aapt2 link -I $androidJar --manifest "$proj\AndroidManifest.xml" -A "$proj\assets" --java "$build\gen" "$build\res_flat\res.zip" -o "$build\unsigned.apk"
+if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
+
+# 4. Compile all Java sources + generated R.java
+$sources = @()
+$sources += Get-ChildItem "$proj\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName }
+$sources += Get-ChildItem "$build\gen" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName }
 & $java -jar $ecjJar -8 -encoding UTF-8 -cp "$androidJar;$xposedApi" -d "$build\classes" $sources
 if ($LASTEXITCODE -ne 0) { throw "ecj compile failed" }
 
-# 4. Dex all classes for APK
+# 5. Dex all classes for APK
 & $java -cp $dxJar com.android.dx.command.Main --dex --output="$build\dex\classes.dex" "$build\classes"
 if ($LASTEXITCODE -ne 0) { throw "dx apk failed" }
 
-# 5. Package tripsync-engine.jar (dex jar for root app_process daemon)
+# 6. Package tripsync-engine.jar (dex jar for root app_process daemon)
 $engineJar = "$proj\dist\tripsync-engine.jar"
 Get-ChildItem "$build\classes\com\xiaodi\tripsync" -Filter "*.class" | Where-Object {
     $_.Name -like "Exporter*.class" -or $_.Name -like "PersonalTickets*.class" -or $_.Name -like "TripModel*.class"
@@ -60,20 +69,13 @@ Get-ChildItem "$build\classes\com\xiaodi\tripsync" -Filter "*.class" | Where-Obj
 & $java -cp $dxJar com.android.dx.command.Main --dex --output="$engineJar" "$build\engine_cls"
 if ($LASTEXITCODE -ne 0) { throw "dx tripsync-engine.jar failed" }
 
-# 6. Compile resources & link APK with aapt2
-& $aapt2 compile --dir "$proj\res" -o "$build\res_flat\res.zip"
-if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
-
-& $aapt2 link -I $androidJar --manifest "$proj\AndroidManifest.xml" -A "$proj\assets" "$build\res_flat\res.zip" -o "$build\unsigned.apk"
-if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
-
 # 7. Inject classes.dex
 python -c "
 import zipfile
 with zipfile.ZipFile(r'$build\unsigned.apk', 'a', compression=zipfile.ZIP_DEFLATED) as z:
     z.write(r'$build\dex\classes.dex', 'classes.dex')
 with zipfile.ZipFile(r'$build\unsigned.apk', 'r') as z:
-    print('APK entries:', z.namelist())
+    print('APK entries:', len(z.namelist()))
 "
 if ($LASTEXITCODE -ne 0) { throw "inject dex failed" }
 

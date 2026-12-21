@@ -1,9 +1,10 @@
 # myui系统增强 (MYUI System Enhancer)
 
-面向摩托罗拉 / MYUI（Android 12–16）的多合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**锁屏 PIN 输完自动确认解锁**、**Moto 原生实况相机** 与 **摩托行程同步（AI 出行）**。
+面向摩托罗拉 / MYUI（Android 12–16）的多合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**锁屏 PIN 输完自动确认解锁**、**Moto 原生实况相机**、**摩托行程同步（AI 出行）** 与 **Moto 笔记增强 + 2×2 待办桌面小组件**。
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
+> **当前版本**：`v1.2.0`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola XT2533-4（Android 16 / MYUI）
 
 ---
@@ -11,47 +12,49 @@
 ## 核心功能
 
 ### 1. MOTO 灵动岛（SystemUI 级包挖孔悬浮岛）
-基于 SystemUI 进程内直绘悬浮窗（`TYPE_SYSTEM_ERROR` + `layoutInDisplayCutoutMode`），精准包裹前置居中挖孔，120Hz 弹性动画流畅无卡顿，支持锁屏显示与横屏自动隐藏：
-- **秒表 & 倒计时计时器（新增）**：原生适配摩托罗拉时钟（`com.motorola.cn.deskclock`）及主流时钟应用，解析自定义 `RemoteViews` 与 `Chronometer`，收起态与展开态实时等宽走表、倒计时进度条，并直接触发原生「计次 / 暂停 / 继续 / 复位 / 停止」按钮。
-- **录音机实时胶囊（新增）**：原生适配摩托罗拉录音机（`com.motorola.audiorecorder`），带呼吸红点 + 实时录音时长，展开支持音波动画及一键「暂停/继续」「停止保存」。
-- **音乐 / 媒体播放**：基于 `MediaSessionManager`，展示专辑封面、动态频谱音波，点击展开大图控制卡片（上一首 / 播放暂停 / 下一首 / 进度条）。
-- **消息通知弹岛**：微信、QQ、短信、钉钉、飞书等新消息自动弹出摘要，支持点击直达、上滑收起。
-- **持续实时任务**：美团 / 饿了么 / 京东外卖、滴滴 / 高德打车与导航、实时通话等持续常驻胶囊。
-- **系统状态微交互**：TurboPower 快充插入与电量环动画、蓝牙耳机连接与电量弹窗、静音 / 震动 / 响铃模式切换提示。
-- **可视化调校 & 一键预览**：内置 9 个实时场景测试按钮，以及顶部偏移、胶囊高度、挖孔避让间距、停留时长实时拖动微调。
+基于 SystemUI 进程内直绘悬浮窗（`TYPE_SYSTEM_ERROR` + `layoutInDisplayCutoutMode`），精准包裹前置居中挖孔，120Hz 弹性动画流畅无卡顿，默认调校为黄金紧凑比例（63% 宽 / 10dp 顶部 / 27dp 高 / 34dp 挖孔避让），展开态自动恢复完整大卡片：
+- **秒表 & 倒计时计时器**：原生适配摩托罗拉时钟（`com.motorola.cn.deskclock`）及主流时钟应用，实时走表、倒计时进度条，并直接触发原生「计次 / 暂停 / 继续 / 复位 / 停止」。
+- **录音机实时胶囊**：原生适配摩托罗拉录音机（`com.motorola.audiorecorder`），带呼吸红点 + 实时录音时长，展开支持音波动画及一键「暂停/继续」「停止保存」。
+- **音乐 / 媒体播放**：基于 `MediaSessionManager`，展示专辑封面与动态频谱音波，点击展开大图控制卡片。
+- **消息通知弹岛 & 持续实时任务**：微信 / QQ / 短信弹岛，美团 / 饿了么 / 京东外卖、滴滴 / 高德打车与导航常驻胶囊。
+- **系统状态微交互**：TurboPower 快充、蓝牙耳机电量、静音 / 震动 / 响铃切换。
 
 ### 2. 锁屏 PIN 输完自动确认解锁（支持 4 位 / 6 位 / 8 位）
 - 复用 `com.android.systemui` 作用域，直接打通 Android 14–16 `KeyguardPinViewController` 原生自动确认机制，解除系统对 **4 位 PIN** 的长度限制。
-- 输入完最后一位数字立即自动校验并直达桌面，无需再点右下角确认键；完全沿用系统底层密码校验与「连续输错 5 次恢复确认键」原生保护，冷重启首次解锁同样生效。
+- 输入完最后一位数字立即自动校验并直达桌面，无需再点右下角确认键；保留系统底层密码校验与「连续输错 5 次恢复确认键」原生保护，冷重启首次解锁同样生效。
 
 ### 3. Moto 原生实况相机（动态照片）
-- 在 `com.motorola.camera5` 进程内动态拦截并修改 `mcf_config_*`（Blowfish-ECB + GZIP）中的 `best-shot-video` 参数，为全焦段传感器解锁原生 **ActivePhoto / Google MotionPhoto V1** 实况照片。
-- 拍摄生成的 `*_MP.jpg` 符合标准 MotionPhoto 规范，系统相册原生支持实况播放、选封面帧与视频导出。
-- 控制中心支持自定义开启/关闭，以及快门前 / 快门后录制时长（0.5s – 2.5s）。
+- 在 `com.motorola.camera5` 进程内动态修改 `mcf_config_*`（Blowfish-ECB + GZIP）中的 `best-shot-video` 参数，为全焦段传感器解锁原生 **ActivePhoto / Google MotionPhoto V1** 实况照片。
+- 成片 `*_MP.jpg` 符合标准 MotionPhoto 规范，系统相册原生支持实况播放、选封面帧与视频导出；支持自定义快门前/后录制时长（0.5s – 2.5s）。
 
 ### 4. 摩托行程同步（AI 出行）
 - 将 **铁路 12306「本人车票」**（含车次、起止站、发到时间、车厢、座号、席别及退改签自动清理）与 **航旅纵横航班行程** 自动同步至联想 / 摩托罗拉「**AI 出行**（`com.motorola.cn.smartservice`）」。
 - 发车前 6 小时起约每 15 分钟自动复查检票口（仅向 Open CRH Tracker 发送车次号，不上传任何个人身份信息）。
-- 控制中心支持查看后台守护进程状态与一键手动触发同步。
+
+### 5. Moto 笔记增强 & 2×2 待办桌面小组件（v1.2.0 新增）
+针对自带「Moto 笔记」（`com.motorola.stylus`）：
+- **空白笔记全选不复制空白**：根除新建笔记默认塞入的 207 行 `<p><br></p>` 空段落填充，并清理旧笔记末尾残留空行；编辑器 WebView 注入智能全选裁剪 + 复制净化脚本与剪贴板尾部空行兜底。
+- **优化移除「绘图」选项**：精简底部导航栏为「笔记」「待办事项」双标签页并同步映射翻页索引，移除悬浮新建「绘图笔记」与编辑页底部「绘图模式」按钮。
+- **2×2 待办事项桌面小组件**：基于 Android 12+ 原生 `RemoteViews.RemoteCollectionItems`（无需后台 Service 保活、免疫墓碑冻结），实时同步 `.mntc` 待办清单，支持桌面直接勾选回写、滚动浏览、点击文字直达对应清单、点击「＋」快速新建，并支持一键添加与深浅色自适应。
 
 ---
 
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.0.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.2.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.0.0.apk
+adb install --user 0 -r myui系统增强-v1.2.0.apk
 ```
 
 ### 第二步：在 LSPosed 中启用并勾选作用域
 1. 打开 **LSPosed 管理器 → 模块 → myui系统增强**，开启模块开关。
-2. 确认以下 **3 个推荐作用域** 均已勾选（按需开启对应功能）：
-   - `com.android.systemui`（系统界面 —— 灵动岛）
+2. 确认以下 **4 个推荐作用域** 均已勾选（按需开启对应功能）：
+   - `com.android.systemui`（系统界面 —— 灵动岛 + 锁屏 PIN 自动确认解锁）
    - `com.motorola.camera5`（相机 —— 原生实况照片）
    - `com.motorola.cn.smartservice`（AI 出行 —— 行程同步）
-3. 如果此前单独安装过旧版「Moto 灵动岛」「Moto 实况相机」「摩托行程同步」，建议在 LSPosed 中取消启用旧版模块，避免重复 Hook。
-4. 重启手机（或仅重启 `SystemUI`、强停重开相机与 AI 出行）即可生效。
+   - `com.motorola.stylus`（Moto 笔记 —— 防复制空白 + 去绘图选项 + 2×2 待办小组件）
+3. 重启 SystemUI 或重启手机，并强停重开一次 Moto 笔记 / 相机 / AI 出行即可全部生效。
 
 ### 第三步（可选）：部署行程同步 Root 守护进程
 如尚未部署过 `/data/adb/tripsync/` 守护进程，可将仓库 `root/` 目录下的脚本与 Release 中的 `tripsync-engine.jar` 推送到手机：
@@ -68,7 +71,7 @@ adb shell su -c '
   sh /data/adb/tripsync/start-daemon.sh
 '
 ```
-> 若手机上此前已安装过 `MotoTripSync` 的 `/data/adb/tripsync/` 守护进程，本模块完全向后兼容（沿用 `com.xiaodi.tripsync.PUSH` 协议），**无需重新部署守护进程**即可无缝衔接。
+> 若此前已部署 `/data/adb/tripsync/` 守护进程，本模块完全向后兼容，**无需重新部署**。
 
 ---
 
@@ -79,16 +82,17 @@ MYUI-System-Enhancer/
 ├── AndroidManifest.xml
 ├── build.ps1                          # 轻量无 Android Studio 依赖的编译签名脚本
 ├── assets/xposed_init                 # 统一 LSPosed 入口 com.mario.myuienhance.MainHook
-├── res/values/                        # 应用名称、描述与推荐作用域配置
+├── res/                               # 图标、主题、2×2 待办小组件布局与推荐作用域
 ├── root/                              # 行程同步 Root 守护脚本
 ├── scripts/ApkSignHelper.java         # APK v1/v2/v3 签名工具
 └── src/
     ├── com/mario/myuienhance/
     │   ├── MainHook.java              # 多合一作用域分发入口
-    │   ├── MainActivity.java          # 四标签统一控制中心（灵动岛 / 锁屏 / 实况相机 / 行程同步）
+    │   ├── MainActivity.java          # 五标签统一控制中心（灵动岛 / 锁屏 / 相机 / 行程 / 笔记）
     │   ├── camera/
     │   │   └── MotoLivePhotoHook.java # MotCamera5 实况照片动态解锁
     │   ├── island/                    # SystemUI 灵动岛引擎（含秒表/倒计时/录音 RemoteViews 解析）
+    │   ├── notes/                     # Moto 笔记增强 Hook、.mntc 编解码与 2×2 待办桌面小组件
     │   └── systemui/
     │       └── PinUnlockHook.java     # 锁屏 PIN 输完自动确认解锁（支持 4/6/8 位）
     └── com/xiaodi/tripsync/           # AI 出行行程同步桥接与解析引擎
@@ -107,13 +111,13 @@ MYUI-System-Enhancer/
   -JavaBin "path\to\jdk\bin"
 ```
 
-构建产物将生成于 `dist\myui系统增强-v1.0.0.apk` 与 `dist\tripsync-engine.jar`。
+构建产物将生成于 `dist\myui系统增强-v1.2.0.apk` 与 `dist\tripsync-engine.jar`。
 
 ---
 
 ## 隐私与安全说明
 
-- 灵动岛与实况相机全程完全在本地系统进程内运行，不请求联网权限，不收集或上传任何通知或照片数据。
+- 灵动岛、锁屏增强、实况相机与 Moto 笔记增强全程在本地进程内运行，不请求联网权限，不收集或上传任何通知、照片、密码或笔记内容。
 - 行程同步仅在本地读取 12306 与航旅纵横缓存；检票口复查仅发送车次号至 Open CRH Tracker，不传输姓名、身份证号或订单号。
 
 ---

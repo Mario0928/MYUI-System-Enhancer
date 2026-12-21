@@ -4,5 +4,6 @@
         <item>com.android.systemui</item>
         <item>com.motorola.camera5</item>
         <item>com.motorola.cn.smartservice</item>
+        <item>com.motorola.stylus</item>
     </string-array>
 </resources>

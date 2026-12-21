@@ -2,6 +2,7 @@ package com.mario.myuienhance;
 
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
 import com.mario.myuienhance.island.MotoIslandHook;
+import com.mario.myuienhance.notes.MotoNotesHook;
 import com.mario.myuienhance.systemui.PinUnlockHook;
 import com.xiaodi.tripsync.TripSyncModule;
 
@@ -16,6 +17,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *  - com.android.systemui         -> MOTO 灵动岛 + 锁屏 PIN 自动确认解锁
  *  - com.motorola.camera5         -> Moto 实况相机（动态照片）
  *  - com.motorola.cn.smartservice -> 摩托行程同步（AI 出行）
+ *  - com.motorola.stylus          -> Moto 笔记增强（防复制空白 + 去绘图选项 + 2×2 待办桌面小组件）
  */
 public final class MainHook implements IXposedHookLoadPackage {
 
@@ -32,6 +34,8 @@ public final class MainHook implements IXposedHookLoadPackage {
             new MotoLivePhotoHook().handleLoadPackage(lpparam);
         } else if ("com.motorola.cn.smartservice".equals(pkg)) {
             new TripSyncModule().handleLoadPackage(lpparam);
+        } else if ("com.motorola.stylus".equals(pkg)) {
+            new MotoNotesHook().handleLoadPackage(lpparam);
         }
     }
 }

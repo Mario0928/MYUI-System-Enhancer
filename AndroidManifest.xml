@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mario.myuienhance"
-    android:versionCode="111"
-    android:versionName="1.1.1">
+    android:versionCode="120"
+    android:versionName="1.2.0">
 
     <uses-sdk
         android:minSdkVersion="31"
         android:targetSdkVersion="35" />
 
+    <queries>
+        <package android:name="com.motorola.stylus" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:hasCode="true"
+        android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/AppTheme">
 
@@ -38,5 +43,23 @@
                 <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".notes.TodoWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_todo_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_TODOS_SNAPSHOT" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_WIDGET_TOGGLE" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_WIDGET_OPEN" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_WIDGET_ADD" />
+                <action android:name="com.mario.myuienhance.notes.ACTION_WIDGET_PINNED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/todo_widget_info" />
+        </receiver>
     </application>
 </manifest>

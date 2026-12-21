@@ -2,7 +2,10 @@ package com.mario.myuienhance;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -33,6 +36,10 @@ import android.widget.Toast;
 
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
 import com.mario.myuienhance.island.IslandConfig;
+import com.mario.myuienhance.notes.MntcCodec;
+import com.mario.myuienhance.notes.NotesConfig;
+import com.mario.myuienhance.notes.TodoCache;
+import com.mario.myuienhance.notes.TodoWidgetProvider;
 import com.mario.myuienhance.systemui.PinUnlockHook;
 import com.xiaodi.tripsync.TripModel;
 
@@ -40,6 +47,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -47,10 +55,11 @@ import java.util.Locale;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.1.1";
+    private static final String VERSION = "1.2.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
+    private NotesConfig notesConfig;
     private SharedPreferences camPrefs;
     private SharedPreferences pinPrefs;
 
@@ -58,10 +67,11 @@ public class MainActivity extends Activity {
     private BroadcastReceiver pongReceiver;
     private boolean islandActive = false;
     private boolean pinHookActive = false;
+    private boolean notesHookActive = false;
 
-    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=实况相机, 3=行程同步
-    private final TextView[] tabBtns = new TextView[4];
-    private final View[] tabPages = new View[4];
+    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记
+    private final TextView[] tabBtns = new TextView[5];
+    private final View[] tabPages = new View[5];
 
     // Island tab refs
     private LinearLayout islandStatusCard;
@@ -81,6 +91,13 @@ public class MainActivity extends Activity {
     private Button syncButton;
     private TextView tripDaemonBadge;
 
+    // Notes tab refs
+    private LinearLayout notesStatusCard;
+    private TextView notesStatusTitle;
+    private TextView notesStatusSub;
+    private TextView todoSummaryTv;
+    private LinearLayout todoPreviewList;
+
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -90,6 +107,7 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         islandConfig = IslandConfig.load(this);
+        notesConfig = NotesConfig.load(this);
         camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
         pinPrefs = getSharedPreferences(PinUnlockHook.PREFS_NAME, MODE_PRIVATE);
         pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
@@ -135,7 +153,7 @@ public class MainActivity extends Activity {
         titleRow.addView(authorTag);
         header.addView(titleRow);
 
-        // Segmented 3-tab bar
+        // Segmented 5-tab bar
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -146,15 +164,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.topMargin = dp(12);
 
-        String[] names = new String[] { "灵动岛", "锁屏", "实况相机", "行程同步" };
-        for (int i = 0; i < 4; i++) {
+        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记" };
+        for (int i = 0; i < 5; i++) {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(names[i]);
-            tv.setTextSize(13f);
+            tv.setTextSize(12.5f);
+            tv.setSingleLine(true);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(4), dp(9), dp(4), dp(9));
+            tv.setPadding(dp(2), dp(9), dp(2), dp(9));
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { selectTab(idx); }
             });
@@ -170,6 +189,7 @@ public class MainActivity extends Activity {
         tabPages[1] = buildLockscreenTab();
         tabPages[2] = buildCameraTab();
         tabPages[3] = buildTripSyncTab();
+        tabPages[4] = buildNotesTab();
         for (View p : tabPages) {
             contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -199,7 +219,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int idx) {
         activeTab = idx;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             boolean sel = (i == idx);
             tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
             GradientDrawable bg = new GradientDrawable();
@@ -211,6 +231,10 @@ public class MainActivity extends Activity {
         if (idx == 0) pingSystemUI();
         if (idx == 1) pingPinHook();
         if (idx == 3) checkTripDaemonAsync();
+        if (idx == 4) {
+            pingNotesHook();
+            refreshTodoPreview();
+        }
     }
 
     // ==================== TAB 0: 灵动岛 ====================
@@ -713,12 +737,210 @@ public class MainActivity extends Activity {
         }, "MYUI-TripSync-once").start();
     }
 
+    // ==================== TAB 4: Moto 笔记增强 ====================
+    private View buildNotesTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        notesStatusCard = makeCard(0xFF1F2937);
+        notesStatusTitle = new TextView(this);
+        notesStatusTitle.setText("正在检测 Moto 笔记增强状态...");
+        notesStatusTitle.setTextColor(0xFFFFFFFF);
+        notesStatusTitle.setTextSize(15.5f);
+        notesStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        notesStatusCard.addView(notesStatusTitle);
+
+        notesStatusSub = new TextView(this);
+        notesStatusSub.setText("请在 LSPosed 中为「myui系统增强」勾选「Moto 笔记 (com.motorola.stylus)」，然后打开一次 Moto 笔记即可激活同步。");
+        notesStatusSub.setTextColor(0xCCFFFFFF);
+        notesStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        notesStatusCard.addView(notesStatusSub, slp);
+        root.addView(notesStatusCard);
+
+        root.addView(makeSectionHeader("编辑器与界面增强"));
+        LinearLayout featCard = makeCard(0x14808080);
+        addSwitch(featCard, "空白笔记全选不复制空白（去除 207 行空段落填充 + 智能全选裁剪）", notesConfig.fixBlankSelectCopy, new OnToggle() {
+            public void onToggle(boolean v) { notesConfig.fixBlankSelectCopy = v; pushNotesConfig(); }
+        });
+        addSwitch(featCard, "隐藏主页「绘图」底部标签与新建绘图入口（重启笔记生效）", notesConfig.hideDrawTab, new OnToggle() {
+            public void onToggle(boolean v) { notesConfig.hideDrawTab = v; pushNotesConfig(); }
+        });
+        addSwitch(featCard, "隐藏笔记编辑页底部「绘图模式」工具按钮（重启笔记生效）", notesConfig.hideDrawTool, new OnToggle() {
+            public void onToggle(boolean v) { notesConfig.hideDrawTool = v; pushNotesConfig(); }
+        });
+        root.addView(featCard);
+
+        root.addView(makeSectionHeader("待办事项桌面小组件（2×2）"));
+        LinearLayout widgetCard = makeCard(0x14808080);
+
+        todoSummaryTv = new TextView(this);
+        todoSummaryTv.setTextSize(13.5f);
+        todoSummaryTv.setTypeface(Typeface.DEFAULT_BOLD);
+        widgetCard.addView(todoSummaryTv);
+
+        todoPreviewList = new LinearLayout(this);
+        todoPreviewList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams plLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plLp.topMargin = dp(8);
+        plLp.bottomMargin = dp(8);
+        widgetCard.addView(todoPreviewList, plLp);
+
+        addSwitch(widgetCard, "小组件隐藏已完成的待办事项", notesConfig.widgetHideCompleted, new OnToggle() {
+            public void onToggle(boolean v) {
+                notesConfig.widgetHideCompleted = v;
+                notesConfig.save(MainActivity.this);
+                TodoWidgetProvider.refreshAllWidgets(MainActivity.this);
+                refreshTodoPreview();
+            }
+        });
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.topMargin = dp(10);
+        btnRow.addView(makeActionBtn("一键添加 2×2 小组件", 0xFF0F766E, new View.OnClickListener() {
+            @Override public void onClick(View v) { requestPinTodoWidget(); }
+        }));
+        btnRow.addView(makeActionBtn("立即同步待办", 0xFF2563EB, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                TodoWidgetProvider.requestSyncFromMotoNotes(MainActivity.this);
+                pingNotesHook();
+                Toast.makeText(MainActivity.this, "已向 Moto 笔记发送同步请求", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        widgetCard.addView(btnRow, brLp);
+
+        Button openNotes = new Button(this);
+        openNotes.setText("打开 Moto 笔记查看效果");
+        openNotes.setAllCaps(false);
+        openNotes.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                TodoWidgetProvider.openChecklistInMotoNotes(MainActivity.this, "");
+            }
+        });
+        LinearLayout.LayoutParams onLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        onLp.topMargin = dp(8);
+        widgetCard.addView(openNotes, onLp);
+        root.addView(widgetCard);
+
+        LinearLayout noteCard = makeCard(0x14808080);
+        TextView tip = new TextView(this);
+        tip.setText("使用说明：\n1. 在 LSPosed「myui系统增强」作用域中勾选「Moto 笔记 (com.motorola.stylus)」，强停并重开一次 Moto 笔记即可激活；\n2. 桌面 2×2 小组件基于 Android 原生 RemoteCollectionItems，无需 Root 也不怕后台冻结；\n3. 点左侧圆圈可直接勾选同步回 Moto 笔记，点文字直达对应清单，点右上角「＋」快速新建待办。");
+        tip.setTextSize(12.5f);
+        tip.setAlpha(0.85f);
+        tip.setLineSpacing(dp(3), 1f);
+        noteCard.addView(tip);
+        root.addView(noteCard);
+
+        refreshTodoPreview();
+        return scroll;
+    }
+
+    private void pingNotesHook() {
+        notesHookActive = false;
+        Intent ping = new Intent(NotesConfig.ACTION_PING);
+        ping.setPackage(NotesConfig.TARGET_PKG);
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!notesHookActive) updateNotesStatusUi(false);
+            }
+        }, 900L);
+    }
+
+    private void updateNotesStatusUi(boolean active) {
+        if (notesStatusCard == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(active ? 0xFF065F46 : 0xFF7F1D1D);
+        notesStatusCard.setBackground(bg);
+        if (active) {
+            notesStatusTitle.setText("Moto 笔记增强 Hook 运行中 ✓");
+            notesStatusSub.setText("空白笔记防复制空白、去绘图选项与 2×2 待办小组件实时同步均已就绪。");
+        } else {
+            notesStatusTitle.setText("等待 Moto 笔记进程连接");
+            notesStatusSub.setText("请确认 LSPosed「myui系统增强」作用域已勾选「Moto 笔记」，然后打开一次 Moto 笔记即可连通。");
+        }
+    }
+
+    private void pushNotesConfig() {
+        notesConfig.save(this);
+        sendBroadcast(notesConfig.toBroadcastIntent());
+    }
+
+    private void refreshTodoPreview() {
+        if (todoSummaryTv == null || todoPreviewList == null) return;
+        int checklists = TodoCache.getChecklistCount(this);
+        int pending = TodoCache.getPendingCount(this);
+        List<MntcCodec.TodoEntry> items = TodoCache.loadDisplayItems(this);
+        todoSummaryTv.setText("已同步 " + checklists + " 份清单 · 当前 " + pending + " 项未完成待办");
+
+        todoPreviewList.removeAllViews();
+        if (items.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无已同步的待办（勾选作用域后打开一次 Moto 笔记即会自动同步）");
+            empty.setTextSize(12.5f);
+            empty.setAlpha(0.68f);
+            todoPreviewList.addView(empty);
+            return;
+        }
+        int limit = Math.min(5, items.size());
+        for (int i = 0; i < limit; i++) {
+            MntcCodec.TodoEntry e = items.get(i);
+            TextView row = new TextView(this);
+            row.setText((e.checked ? "✓  " : "○  ") + e.content);
+            row.setTextSize(13f);
+            row.setAlpha(e.checked ? 0.55f : 0.92f);
+            row.setPadding(dp(4), dp(3), dp(4), dp(3));
+            todoPreviewList.addView(row);
+        }
+        if (items.size() > limit) {
+            TextView more = new TextView(this);
+            more.setText("… 还有 " + (items.size() - limit) + " 项，在桌面 2×2 小组件中可滚动查看全部");
+            more.setTextSize(11.5f);
+            more.setAlpha(0.62f);
+            todoPreviewList.addView(more);
+        }
+    }
+
+    private void requestPinTodoWidget() {
+        try {
+            AppWidgetManager awm = AppWidgetManager.getInstance(this);
+            ComponentName provider = new ComponentName(this, TodoWidgetProvider.class);
+            if (awm.isRequestPinAppWidgetSupported()) {
+                Bundle extras = new Bundle();
+                extras.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
+                        TodoWidgetProvider.buildPinPreviewRemoteViews(this));
+                Intent cb = new Intent(this, TodoWidgetProvider.class);
+                cb.setAction(NotesConfig.ACTION_WIDGET_PINNED);
+                PendingIntent successCb = PendingIntent.getBroadcast(
+                        this, 1009, cb, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                boolean ok = awm.requestPinAppWidget(provider, extras, successCb);
+                if (!ok) {
+                    Toast.makeText(this, "请长按桌面空白处 → 小组件 → 选择「Moto 待办事项 (2×2)」", Toast.LENGTH_LONG).show();
+                }
+            } else {
+                Toast.makeText(this, "当前桌面不支持一键添加，请长按桌面空白处 → 小组件 → 选择「Moto 待办事项」", Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "请长按桌面空白处 → 小组件 → 选择「Moto 待办事项」", Toast.LENGTH_LONG).show();
+        }
+    }
+
     // ==================== Lifecycle & IPC ====================
     @Override
     protected void onResume() {
         super.onResume();
         pingSystemUI();
         pingPinHook();
+        pingNotesHook();
+        refreshTodoPreview();
         if (activeTab == 3) checkTripDaemonAsync();
     }
 
@@ -745,12 +967,23 @@ public class MainActivity extends Activity {
                     long sysLen = intent.getLongExtra("sys_pin_len", -1L);
                     long effLen = intent.getLongExtra("effective_pin_len", 4L);
                     updatePinStatusUi(true, en, sysLen, effLen);
+                } else if (NotesConfig.ACTION_PONG.equals(act)) {
+                    notesHookActive = true;
+                    updateNotesStatusUi(true);
+                } else if (NotesConfig.ACTION_TODOS_SNAPSHOT.equals(act)) {
+                    String json = intent.getStringExtra("snapshot_json");
+                    if (json != null && !json.isEmpty()) {
+                        TodoCache.saveSnapshot(MainActivity.this, json);
+                        refreshTodoPreview();
+                    }
                 }
             }
         };
         IntentFilter f = new IntentFilter();
         f.addAction(IslandConfig.ACTION_PONG);
         f.addAction(PinUnlockHook.ACTION_PIN_PONG);
+        f.addAction(NotesConfig.ACTION_PONG);
+        f.addAction(NotesConfig.ACTION_TODOS_SNAPSHOT);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pongReceiver, f);
     }
@@ -903,6 +1136,26 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { sendTest(scene); }
         });
         return btn;
+    }
+
+    private View makeActionBtn(String label, int color, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(8), dp(11), dp(8), dp(11));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(color);
+        tv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(4);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(l);
+        return tv;
     }
 
     private interface OnToggle { void onToggle(boolean v); }
