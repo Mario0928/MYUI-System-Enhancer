@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.4.0`  
+> **当前版本**：`v1.4.1`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola XT2533-4（Android 16 / MYUI）
 
 ---
@@ -43,7 +43,7 @@
 - **FCM 强行唤醒停止应用 & 解除 Doze 延迟**：精准适配 Android 15/16 `BroadcastController.broadcastIntentLockedTraced`，为白名单应用的 GMS FCM 广播自动追加 `FLAG_INCLUDE_STOPPED_PACKAGES` / `FLAG_RECEIVER_FOREGROUND`，并通过 `BroadcastOptions` 取消延迟策略（`DEFERRAL_POLICY_NONE`）及授予 15 秒临时 Doze/前台服务白名单，划掉后台照样秒推。
 - **定时 MCS 心跳保活**：通过 `AlarmManager.setAndAllowWhileIdle` 在深度休眠下亦能按设定间隔（默认 240s，支持 90s–600s 调节及一键手动触发）向 GMS 发送 `MCS_HEARTBEAT`，防止国内 NAT 断连。
 - **防摩托罗拉安全中心（`com.motorola.deviceguard`）后台强杀**：Hook `ActivityManagerService.forceStopPackageInternalLocked`，拦截 `DeviceGuard` 对白名单应用（如 `FlClash`、微信、Outlook、Telegram、Gmail、ChatGPT、闲鱼等）发起的 30 秒倒计时强杀，同时完全保留手动强停与卸载功能。
-- **自动扫描本机 FCM 应用**：控制中心「FCM」标签页自动列出本机全部带 FCM 接收器的应用并标注 `[Play]` 来源，一键勾选白名单并实时显示唤醒/拦截/心跳统计。
+- **自动扫描本机 FCM 应用列表（v1.4.1 升级）**：控制中心「FCM」标签页自动扫描本机全部内置 FCM 接收器/服务的应用（含 Play 版、企业微信、钉钉、飞书、闲鱼、智能家居等），页面直接平铺展示应用名、`[Play版]`/`[内置FCM]` 徽章、包名版本与独立开关，支持「重新扫描」「一键勾全 Play 版」，并独立提供「防安全中心强杀保护名单」以保护 QQ / FlClash 等非 FCM 软件。
 
 ### 7. 应用内检查更新（v1.4.0 新增）
 - 控制中心顶部常驻 **「检查更新」** 入口，直连本仓库 GitHub Releases 发布页（`https://github.com/Mario0928/MYUI-System-Enhancer/releases`）。
@@ -54,9 +54,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.4.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.4.1.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.4.0.apk
+adb install --user 0 -r myui系统增强-v1.4.1.apk
 ```
 
 ### 第二步：在 LSPosed 中启用并勾选作用域
@@ -128,7 +128,7 @@ MYUI-System-Enhancer/
   -JavaBin "path\to\jdk\bin"
 ```
 
-构建产物将生成于 `dist\myui系统增强-v1.4.0.apk` 与 `dist\tripsync-engine.jar`。
+构建产物将生成于 `dist\myui系统增强-v1.4.1.apk` 与 `dist\tripsync-engine.jar`。
 
 ---
 
