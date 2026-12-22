@@ -65,7 +65,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.3.0";
+    private static final String VERSION = "1.4.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
@@ -84,6 +84,9 @@ public class MainActivity extends Activity {
     private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记, 5=FCM
     private final TextView[] tabBtns = new TextView[6];
     private final View[] tabPages = new View[6];
+    private TextView checkUpdateBtn;
+    private boolean checkingUpdate = false;
+    private UpdateChecker.ReleaseInfo cachedReleaseInfo;
 
     // Island tab refs
     private LinearLayout islandStatusCard;
@@ -165,19 +168,38 @@ public class MainActivity extends Activity {
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.BOTTOM);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView appTitle = new TextView(this);
         appTitle.setText("myui系统增强");
-        appTitle.setTextSize(23f);
+        appTitle.setTextSize(22f);
         appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        titleRow.addView(appTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleCol.addView(appTitle);
 
         TextView authorTag = new TextView(this);
         authorTag.setText("v" + VERSION + " · 作者 Mario");
-        authorTag.setTextSize(12f);
+        authorTag.setTextSize(11.5f);
         authorTag.setAlpha(0.68f);
-        titleRow.addView(authorTag);
+        titleCol.addView(authorTag);
+        titleRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        checkUpdateBtn = new TextView(this);
+        checkUpdateBtn.setText("检查更新");
+        checkUpdateBtn.setTextSize(12f);
+        checkUpdateBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        checkUpdateBtn.setTextColor(0xFFFFFFFF);
+        checkUpdateBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        GradientDrawable upBg = new GradientDrawable();
+        upBg.setCornerRadius(dp(16));
+        upBg.setColor(0xFF0F766E);
+        checkUpdateBtn.setBackground(upBg);
+        checkUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { triggerUpdateCheck(false); }
+        });
+        titleRow.addView(checkUpdateBtn);
         header.addView(titleRow);
 
         // Segmented 6-tab bar
@@ -228,6 +250,108 @@ public class MainActivity extends Activity {
         applySystemBarAppearance();
         selectTab(0);
         registerPongReceiver();
+        triggerUpdateCheck(true);
+    }
+
+    private void triggerUpdateCheck(final boolean silent) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        if (!silent && checkUpdateBtn != null) {
+            checkUpdateBtn.setText("检查中…");
+        }
+        UpdateChecker.checkLatestAsync(VERSION, new UpdateChecker.Callback() {
+            @Override
+            public void onResult(UpdateChecker.ReleaseInfo info) {
+                checkingUpdate = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (info.success) {
+                    cachedReleaseInfo = info;
+                }
+                refreshUpdateBtnStyle();
+                if (!silent) {
+                    showUpdateResultDialog(info);
+                }
+            }
+        });
+    }
+
+    private void refreshUpdateBtnStyle() {
+        if (checkUpdateBtn == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        if (cachedReleaseInfo != null && cachedReleaseInfo.hasUpdate) {
+            checkUpdateBtn.setText("有新版 " + cachedReleaseInfo.latestTag + " ●");
+            bg.setColor(0xFFD97706);
+        } else {
+            checkUpdateBtn.setText("检查更新");
+            bg.setColor(0xFF0F766E);
+        }
+        checkUpdateBtn.setBackground(bg);
+    }
+
+    private void showUpdateResultDialog(final UpdateChecker.ReleaseInfo info) {
+        if (info == null || !info.success) {
+            String err = (info != null && info.errorMessage != null) ? info.errorMessage : "网络连接超时";
+            new AlertDialog.Builder(this)
+                    .setTitle("检查更新失败")
+                    .setMessage("无法自动连接 GitHub Releases（" + err + "）。\n\n发布页地址：\n" + UpdateChecker.RELEASES_PAGE_URL)
+                    .setPositiveButton("打开 GitHub 发布页", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            UpdateChecker.openUrlInBrowser(MainActivity.this, UpdateChecker.RELEASES_PAGE_URL);
+                        }
+                    })
+                    .setNeutralButton("重试", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { triggerUpdateCheck(false); }
+                    })
+                    .setNegativeButton("关闭", null)
+                    .show();
+            return;
+        }
+
+        if (info.hasUpdate) {
+            StringBuilder msg = new StringBuilder();
+            msg.append("当前版本：v").append(info.currentVersion).append('\n');
+            msg.append("最新版本：").append(info.latestTag);
+            if (info.publishedAt != null && !info.publishedAt.isEmpty()) {
+                msg.append("\n发布时间：").append(info.publishedAt);
+            }
+            if (info.releaseNotes != null && !info.releaseNotes.isEmpty()) {
+                String notes = info.releaseNotes.length() > 800
+                        ? info.releaseNotes.substring(0, 800) + "\n…"
+                        : info.releaseNotes;
+                msg.append("\n\n更新说明：\n").append(notes);
+            }
+            AlertDialog.Builder b = new AlertDialog.Builder(this)
+                    .setTitle("发现新版本 " + info.latestTag)
+                    .setMessage(msg.toString())
+                    .setPositiveButton("打开 GitHub 发布页", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            UpdateChecker.openUrlInBrowser(MainActivity.this, info.htmlUrl);
+                        }
+                    })
+                    .setNegativeButton("稍后再说", null);
+            if (info.apkDownloadUrl != null && !info.apkDownloadUrl.isEmpty()) {
+                b.setNeutralButton("直接下载 APK", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        UpdateChecker.openUrlInBrowser(MainActivity.this, info.apkDownloadUrl);
+                    }
+                });
+            }
+            b.show();
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("当前已是最新版本 ✓")
+                    .setMessage("当前版本：v" + info.currentVersion
+                            + "\nGitHub 最新版本：" + info.latestTag
+                            + "\n\n发布页地址：\n" + UpdateChecker.RELEASES_PAGE_URL)
+                    .setPositiveButton("打开 GitHub 发布页", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            UpdateChecker.openUrlInBrowser(MainActivity.this, info.htmlUrl);
+                        }
+                    })
+                    .setNegativeButton("关闭", null)
+                    .show();
+        }
     }
 
     private void applySystemBarAppearance() {
@@ -1306,7 +1430,7 @@ public class MainActivity extends Activity {
         if (active) {
             fcmStatusTitle.setText("系统框架 FCM 增强运行中 ✓");
             String cnStr = !hasCnFeature
-                    ? "已清除 ✓（完整国际版 GMS）"
+                    ? (fcmCnGmsStripped ? "已清除 ✓（方案 B 纯 LSPosed 生效）" : "已清除 ✓（完整国际版 GMS）")
                     : "仍存在（请开启去国行开关并重启）";
             fcmStatusSub.setText("国行 cn.google.services 限制：" + cnStr);
             fcmMetricsTv.setText("已强行唤醒 FCM：" + fcmWakeCount + " 次 · 拦截安全中心强杀：" + fcmDgBlockCount

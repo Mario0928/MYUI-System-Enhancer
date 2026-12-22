@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.3.0`  
+> **当前版本**：`v1.4.0`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola XT2533-4（Android 16 / MYUI）
 
 ---
@@ -45,14 +45,18 @@
 - **防摩托罗拉安全中心（`com.motorola.deviceguard`）后台强杀**：Hook `ActivityManagerService.forceStopPackageInternalLocked`，拦截 `DeviceGuard` 对白名单应用（如 `FlClash`、微信、Outlook、Telegram、Gmail、ChatGPT、闲鱼等）发起的 30 秒倒计时强杀，同时完全保留手动强停与卸载功能。
 - **自动扫描本机 FCM 应用**：控制中心「FCM」标签页自动列出本机全部带 FCM 接收器的应用并标注 `[Play]` 来源，一键勾选白名单并实时显示唤醒/拦截/心跳统计。
 
+### 7. 应用内检查更新（v1.4.0 新增）
+- 控制中心顶部常驻 **「检查更新」** 入口，直连本仓库 GitHub Releases 发布页（`https://github.com/Mario0928/MYUI-System-Enhancer/releases`）。
+- 支持启动静默检测新版本徽章提醒、GitHub API + 无速率限制 302 重定向双通道解析、更新日志弹窗、一键打开 GitHub 发布页或直接下载 APK 安装包。
+
 ---
 
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.3.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.4.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.3.0.apk
+adb install --user 0 -r myui系统增强-v1.4.0.apk
 ```
 
 ### 第二步：在 LSPosed 中启用并勾选作用域
@@ -97,7 +101,8 @@ MYUI-System-Enhancer/
 └── src/
     ├── com/mario/myuienhance/
     │   ├── MainHook.java              # 六合一作用域分发入口
-    │   ├── MainActivity.java          # 六标签统一控制中心（灵动岛 / 锁屏 / 相机 / 行程 / 笔记 / FCM）
+    │   ├── MainActivity.java          # 六标签统一控制中心（灵动岛 / 锁屏 / 相机 / 行程 / 笔记 / FCM）+ 顶栏检查更新
+    │   ├── UpdateChecker.java         # GitHub Releases 应用内版本检查与发布页跳转
     │   ├── camera/
     │   │   └── MotoLivePhotoHook.java # MotCamera5 实况照片动态解锁
     │   ├── fcm/
@@ -123,13 +128,14 @@ MYUI-System-Enhancer/
   -JavaBin "path\to\jdk\bin"
 ```
 
-构建产物将生成于 `dist\myui系统增强-v1.3.0.apk` 与 `dist\tripsync-engine.jar`。
+构建产物将生成于 `dist\myui系统增强-v1.4.0.apk` 与 `dist\tripsync-engine.jar`。
 
 ---
 
 ## 隐私与安全说明
 
-- 灵动岛、锁屏增强、实况相机、Moto 笔记增强与 FCM 系统框架增强全程在本地进程内运行，不请求联网权限，不收集或上传任何通知、照片、密码、推送载荷或笔记内容。
+- 灵动岛、锁屏增强、实况相机、Moto 笔记增强与 FCM 系统框架 Hook 全程在本地进程内运行，不收集或上传任何通知、照片、密码、推送载荷或笔记内容。
+- 控制中心应用请求 `INTERNET` 权限仅用于在用户打开设置界面或点击「检查更新」时查询 GitHub Releases 版本信息。
 - 行程同步仅在本地读取 12306 与航旅纵横缓存；检票口复查仅发送车次号至 Open CRH Tracker，不传输姓名、身份证号或订单号。
 
 ---
