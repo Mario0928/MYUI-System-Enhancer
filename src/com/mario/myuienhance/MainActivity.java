@@ -11,10 +11,12 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -66,7 +68,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.4.1";
+    private static final String VERSION = "1.4.2";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
@@ -1249,7 +1251,9 @@ public class MainActivity extends Activity {
         Set<String> pkgs = new LinkedHashSet<>();
         int qFlags = PackageManager.MATCH_ALL | PackageManager.MATCH_DISABLED_COMPONENTS;
         try {
-            List<ResolveInfo> r1 = pm.queryBroadcastReceivers(new Intent("com.google.android.c2dm.intent.RECEIVE"), qFlags);
+            Intent q1 = new Intent("com.google.android.c2dm.intent.RECEIVE");
+            q1.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            List<ResolveInfo> r1 = pm.queryBroadcastReceivers(q1, qFlags);
             if (r1 != null) {
                 for (ResolveInfo ri : r1) {
                     if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
@@ -1259,7 +1263,9 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {}
         try {
-            List<ResolveInfo> r2 = pm.queryIntentServices(new Intent("com.google.firebase.MESSAGING_EVENT"), qFlags);
+            Intent q2 = new Intent("com.google.firebase.MESSAGING_EVENT");
+            q2.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            List<ResolveInfo> r2 = pm.queryIntentServices(q2, qFlags);
             if (r2 != null) {
                 for (ResolveInfo ri : r2) {
                     if (ri.serviceInfo != null && ri.serviceInfo.packageName != null) {
@@ -1268,6 +1274,44 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable ignored) {}
+
+        // Fallback deep scan across all installed packages (catches stopped/exported=false Firebase components)
+        try {
+            int pFlags = PackageManager.GET_RECEIVERS | PackageManager.GET_SERVICES | PackageManager.MATCH_DISABLED_COMPONENTS;
+            List<PackageInfo> allPkgs = pm.getInstalledPackages(pFlags);
+            if (allPkgs != null) {
+                for (PackageInfo pi : allPkgs) {
+                    if (pi == null || pi.packageName == null || pkgs.contains(pi.packageName)) continue;
+                    boolean hasFcm = false;
+                    if (pi.receivers != null) {
+                        for (ActivityInfo ri : pi.receivers) {
+                            if (ri != null && ri.name != null) {
+                                String n = ri.name.toLowerCase(Locale.US);
+                                if (n.contains("firebaseinstanceidreceiver") || n.contains("gcmreceiver")
+                                        || n.contains("fcmreceiver") || n.contains("firebasemessaging")) {
+                                    hasFcm = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!hasFcm && pi.services != null) {
+                        for (ServiceInfo si : pi.services) {
+                            if (si != null && si.name != null) {
+                                String n = si.name.toLowerCase(Locale.US);
+                                if (n.contains("firebasemessagingservice") || n.contains("wcfirebasemessaging")
+                                        || n.contains("fcminstanceid") || n.contains("firebase.pushnotification")) {
+                                    hasFcm = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (hasFcm) pkgs.add(pi.packageName);
+                }
+            }
+        } catch (Throwable ignored) {}
+
         // Always include currently selected packages if installed
         pkgs.addAll(fcmConfig.fcmAllowList);
 
@@ -1308,6 +1352,7 @@ public class MainActivity extends Activity {
                 return a.label.compareToIgnoreCase(b.label);
             }
         });
+        android.util.Log.i("MYUI-FcmScan", "Scanned FCM-capable apps count=" + list.size());
         return list;
     }
 

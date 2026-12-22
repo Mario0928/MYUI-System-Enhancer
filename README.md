@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.4.1`  
+> **当前版本**：`v1.4.2`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola XT2533-4（Android 16 / MYUI）
 
 ---
@@ -54,9 +54,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.4.1.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.4.2.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.4.1.apk
+adb install --user 0 -r myui系统增强-v1.4.2.apk
 ```
 
 ### 第二步：在 LSPosed 中启用并勾选作用域
@@ -128,7 +128,7 @@ MYUI-System-Enhancer/
   -JavaBin "path\to\jdk\bin"
 ```
 
-构建产物将生成于 `dist\myui系统增强-v1.4.1.apk` 与 `dist\tripsync-engine.jar`。
+构建产物将生成于 `dist\myui系统增强-v1.4.2.apk` 与 `dist\tripsync-engine.jar`。
 
 ---
 
