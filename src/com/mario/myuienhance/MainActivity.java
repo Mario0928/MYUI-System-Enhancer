@@ -7,9 +7,13 @@ import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -35,6 +39,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
+import com.mario.myuienhance.fcm.FcmConfig;
 import com.mario.myuienhance.island.IslandConfig;
 import com.mario.myuienhance.notes.MntcCodec;
 import com.mario.myuienhance.notes.NotesConfig;
@@ -46,20 +51,26 @@ import com.xiaodi.tripsync.TripModel;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * myui系统增强 - 统一控制中心
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.2.0";
+    private static final String VERSION = "1.3.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
     private NotesConfig notesConfig;
+    private FcmConfig fcmConfig;
     private SharedPreferences camPrefs;
     private SharedPreferences pinPrefs;
 
@@ -68,10 +79,11 @@ public class MainActivity extends Activity {
     private boolean islandActive = false;
     private boolean pinHookActive = false;
     private boolean notesHookActive = false;
+    private boolean fcmHookActive = false;
 
-    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记
-    private final TextView[] tabBtns = new TextView[5];
-    private final View[] tabPages = new View[5];
+    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记, 5=FCM
+    private final TextView[] tabBtns = new TextView[6];
+    private final View[] tabPages = new View[6];
 
     // Island tab refs
     private LinearLayout islandStatusCard;
@@ -98,6 +110,20 @@ public class MainActivity extends Activity {
     private TextView todoSummaryTv;
     private LinearLayout todoPreviewList;
 
+    // FCM tab refs
+    private LinearLayout fcmStatusCard;
+    private TextView fcmStatusTitle;
+    private TextView fcmStatusSub;
+    private TextView fcmMetricsTv;
+    private TextView fcmAllowSummaryTv;
+    private TextView guardProtectSummaryTv;
+    private boolean fcmCnGmsStripped = false;
+    private int fcmWakeCount = 0;
+    private int fcmDgBlockCount = 0;
+    private int fcmHeartbeatCount = 0;
+    private String fcmLastWakeInfo = "尚无记录";
+    private String fcmLastDgBlockInfo = "尚无记录";
+
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -108,6 +134,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         islandConfig = IslandConfig.load(this);
         notesConfig = NotesConfig.load(this);
+        fcmConfig = FcmConfig.loadApp(this);
         camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
         pinPrefs = getSharedPreferences(PinUnlockHook.PREFS_NAME, MODE_PRIVATE);
         pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
@@ -153,7 +180,7 @@ public class MainActivity extends Activity {
         titleRow.addView(authorTag);
         header.addView(titleRow);
 
-        // Segmented 5-tab bar
+        // Segmented 6-tab bar
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -164,12 +191,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.topMargin = dp(12);
 
-        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记" };
-        for (int i = 0; i < 5; i++) {
+        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "FCM" };
+        for (int i = 0; i < 6; i++) {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(names[i]);
-            tv.setTextSize(12.5f);
+            tv.setTextSize(12f);
             tv.setSingleLine(true);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             tv.setGravity(Gravity.CENTER);
@@ -190,6 +217,7 @@ public class MainActivity extends Activity {
         tabPages[2] = buildCameraTab();
         tabPages[3] = buildTripSyncTab();
         tabPages[4] = buildNotesTab();
+        tabPages[5] = buildFcmTab();
         for (View p : tabPages) {
             contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -219,7 +247,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int idx) {
         activeTab = idx;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             boolean sel = (i == idx);
             tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
             GradientDrawable bg = new GradientDrawable();
@@ -234,6 +262,10 @@ public class MainActivity extends Activity {
         if (idx == 4) {
             pingNotesHook();
             refreshTodoPreview();
+        }
+        if (idx == 5) {
+            pingFcmHook();
+            refreshFcmListsSummary();
         }
     }
 
@@ -933,6 +965,360 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==================== TAB 5: FCM 推送增强 ====================
+    private View buildFcmTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        fcmStatusCard = makeCard(0xFF1F2937);
+        fcmStatusTitle = new TextView(this);
+        fcmStatusTitle.setText("正在检测系统框架 FCM 增强状态...");
+        fcmStatusTitle.setTextColor(0xFFFFFFFF);
+        fcmStatusTitle.setTextSize(15.5f);
+        fcmStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        fcmStatusCard.addView(fcmStatusTitle);
+
+        fcmStatusSub = new TextView(this);
+        fcmStatusSub.setText("请在 LSPosed「myui系统增强」作用域中勾选「系统框架 (android)」并重启手机，即可一体启用 FCM 唤醒、方案 B 去国行 GMS 限制与防安全中心强杀。");
+        fcmStatusSub.setTextColor(0xCCFFFFFF);
+        fcmStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        fcmStatusCard.addView(fcmStatusSub, slp);
+
+        fcmMetricsTv = new TextView(this);
+        fcmMetricsTv.setTextColor(0xFFE2E8F0);
+        fcmMetricsTv.setTextSize(11.8f);
+        fcmMetricsTv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(8);
+        fcmStatusCard.addView(fcmMetricsTv, mlp);
+        root.addView(fcmStatusCard);
+
+        root.addView(makeSectionHeader("核心增强开关"));
+        LinearLayout cfgCard = makeCard(0x14808080);
+        addSwitch(cfgCard, "开启 FCM 推送强行唤醒（划掉后台 / 休眠 Doze 秒唤醒）", fcmConfig.fcmEnabled, new OnToggle() {
+            public void onToggle(boolean v) { fcmConfig.fcmEnabled = v; pushFcmConfig(); }
+        });
+        addSwitch(cfgCard, "方案 B 去除国行 GMS 限制（屏蔽 cn.google.services，重启生效）", fcmConfig.removeCnGms, new OnToggle() {
+            public void onToggle(boolean v) { fcmConfig.removeCnGms = v; pushFcmConfig(); }
+        });
+        addSwitch(cfgCard, "防摩托罗拉安全中心 (DeviceGuard) 强杀保护名单应用", fcmConfig.blockDeviceGuardKill, new OnToggle() {
+            public void onToggle(boolean v) { fcmConfig.blockDeviceGuardKill = v; pushFcmConfig(); }
+        });
+        addSwitch(cfgCard, "定时发送 GMS 心跳保活（防国内 NAT 断连与推送延迟）", fcmConfig.heartbeatEnabled, new OnToggle() {
+            public void onToggle(boolean v) { fcmConfig.heartbeatEnabled = v; pushFcmConfig(); }
+        });
+        addSlider(cfgCard, "FCM 心跳保活间隔 (秒，推荐 180–240)", 90, 600, fcmConfig.heartbeatIntervalSec, new OnSlide() {
+            public void onSlide(int val) { fcmConfig.heartbeatIntervalSec = val; pushFcmConfig(); }
+        });
+
+        LinearLayout hbRow = new LinearLayout(this);
+        hbRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams hbrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hbrLp.topMargin = dp(8);
+        hbRow.addView(makeActionBtn("立即发送心跳", 0xFF0F766E, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(FcmConfig.ACTION_HEARTBEAT_NOW);
+                i.setPackage("android");
+                sendBroadcast(i);
+                Toast.makeText(MainActivity.this, "已通知系统框架向 GMS 发送 MCS 心跳", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        hbRow.addView(makeActionBtn("刷新状态", 0xFF2563EB, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pingFcmHook();
+                refreshFcmListsSummary();
+            }
+        }));
+        cfgCard.addView(hbRow, hbrLp);
+        root.addView(cfgCard);
+
+        root.addView(makeSectionHeader("白名单管理（自动扫描本机支持 FCM 的应用）"));
+        LinearLayout listCard = makeCard(0x14808080);
+
+        fcmAllowSummaryTv = new TextView(this);
+        fcmAllowSummaryTv.setTextSize(12.8f);
+        fcmAllowSummaryTv.setLineSpacing(dp(2), 1f);
+        listCard.addView(fcmAllowSummaryTv);
+
+        guardProtectSummaryTv = new TextView(this);
+        guardProtectSummaryTv.setTextSize(12.5f);
+        guardProtectSummaryTv.setAlpha(0.82f);
+        guardProtectSummaryTv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams gpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gpLp.topMargin = dp(8);
+        listCard.addView(guardProtectSummaryTv, gpLp);
+
+        LinearLayout pickRow = new LinearLayout(this);
+        pickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.topMargin = dp(10);
+        pickRow.addView(makeActionBtn("选择 FCM 唤醒白名单", 0xFF0F766E, new View.OnClickListener() {
+            @Override public void onClick(View v) { showFcmAppPickerDialog(); }
+        }));
+        pickRow.addView(makeActionBtn("选择防强杀名单", 0xFF6D28D9, new View.OnClickListener() {
+            @Override public void onClick(View v) { showGuardAppPickerDialog(); }
+        }));
+        listCard.addView(pickRow, prLp);
+        root.addView(listCard);
+
+        LinearLayout tipCard = makeCard(0x14808080);
+        TextView tip = new TextView(this);
+        tip.setText("方案 B 纯一体化说明：\n1. 在 LSPosed「myui系统增强」勾选「系统框架 (android)」并重启手机，无需额外装 fcmfix 或 KernelSU 去国行模块；\n2. 勾选进「FCM 唤醒白名单」的应用自动同时获得防安全中心强杀保护；\n3. 手动在系统设置点强行停止或卸载应用不受影响，仅拦截摩托安全中心 (DeviceGuard) 的后台强杀。");
+        tip.setTextSize(12.5f);
+        tip.setAlpha(0.85f);
+        tip.setLineSpacing(dp(3), 1f);
+        tipCard.addView(tip);
+        root.addView(tipCard);
+
+        refreshFcmListsSummary();
+        return scroll;
+    }
+
+    private static final class AppChoice {
+        String pkg;
+        String label;
+        boolean playStore;
+    }
+
+    private List<AppChoice> scanFcmCapableApps() {
+        PackageManager pm = getPackageManager();
+        Set<String> pkgs = new LinkedHashSet<>();
+        try {
+            List<ResolveInfo> r1 = pm.queryBroadcastReceivers(new Intent("com.google.android.c2dm.intent.RECEIVE"), PackageManager.MATCH_ALL);
+            if (r1 != null) {
+                for (ResolveInfo ri : r1) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        pkgs.add(ri.activityInfo.packageName);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            List<ResolveInfo> r2 = pm.queryIntentServices(new Intent("com.google.firebase.MESSAGING_EVENT"), PackageManager.MATCH_ALL);
+            if (r2 != null) {
+                for (ResolveInfo ri : r2) {
+                    if (ri.serviceInfo != null && ri.serviceInfo.packageName != null) {
+                        pkgs.add(ri.serviceInfo.packageName);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        // Always include currently selected packages if installed
+        pkgs.addAll(fcmConfig.fcmAllowList);
+
+        List<AppChoice> list = new ArrayList<>();
+        for (String p : pkgs) {
+            if ("com.google.android.gms".equals(p) || "com.android.vending".equals(p)) continue;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(p, 0);
+                // Keep user apps or updated system apps (like Gmail)
+                boolean isUser = (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                        || (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                        || "com.google.android.gm".equals(p);
+                if (!isUser) continue;
+                AppChoice ac = new AppChoice();
+                ac.pkg = p;
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                ac.label = lbl != null ? lbl.toString() : p;
+                try {
+                    String inst = pm.getInstallSourceInfo(p).getInstallingPackageName();
+                    ac.playStore = "com.android.vending".equals(inst);
+                } catch (Throwable ignored) {}
+                list.add(ac);
+            } catch (Throwable ignored) {}
+        }
+        Collections.sort(list, new Comparator<AppChoice>() {
+            @Override public int compare(AppChoice a, AppChoice b) {
+                boolean ca = fcmConfig.fcmAllowList.contains(a.pkg);
+                boolean cb = fcmConfig.fcmAllowList.contains(b.pkg);
+                if (ca != cb) return ca ? -1 : 1;
+                return a.label.compareToIgnoreCase(b.label);
+            }
+        });
+        return list;
+    }
+
+    private List<AppChoice> scanUserAppsForGuard() {
+        PackageManager pm = getPackageManager();
+        List<AppChoice> list = new ArrayList<>();
+        try {
+            List<ApplicationInfo> apps = pm.getInstalledApplications(PackageManager.MATCH_ALL);
+            for (ApplicationInfo ai : apps) {
+                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 && !"com.google.android.gm".equals(ai.packageName)) {
+                    continue;
+                }
+                if (getPackageName().equals(ai.packageName)) continue;
+                AppChoice ac = new AppChoice();
+                ac.pkg = ai.packageName;
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                ac.label = lbl != null ? lbl.toString() : ai.packageName;
+                list.add(ac);
+            }
+        } catch (Throwable ignored) {}
+        Collections.sort(list, new Comparator<AppChoice>() {
+            @Override public int compare(AppChoice a, AppChoice b) {
+                boolean ca = fcmConfig.guardProtectList.contains(a.pkg);
+                boolean cb = fcmConfig.guardProtectList.contains(b.pkg);
+                if (ca != cb) return ca ? -1 : 1;
+                return a.label.compareToIgnoreCase(b.label);
+            }
+        });
+        return list;
+    }
+
+    private void showFcmAppPickerDialog() {
+        final List<AppChoice> apps = scanFcmCapableApps();
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "未扫描到支持 FCM 的第三方应用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] names = new String[apps.size()];
+        final boolean[] checked = new boolean[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            AppChoice a = apps.get(i);
+            names[i] = a.label + (a.playStore ? " [Play]" : "") + "\n" + a.pkg;
+            checked[i] = fcmConfig.fcmAllowList.contains(a.pkg);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择 FCM 强行唤醒白名单 (" + apps.size() + ")")
+                .setMultiChoiceItems(names, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+                        checked[which] = isChecked;
+                    }
+                })
+                .setPositiveButton("保存生效", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        fcmConfig.fcmAllowList.clear();
+                        for (int i = 0; i < apps.size(); i++) {
+                            if (checked[i]) fcmConfig.fcmAllowList.add(apps.get(i).pkg);
+                        }
+                        pushFcmConfig();
+                        refreshFcmListsSummary();
+                        Toast.makeText(MainActivity.this, "已更新 " + fcmConfig.fcmAllowList.size() + " 个 FCM 白名单应用", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showGuardAppPickerDialog() {
+        final List<AppChoice> apps = scanUserAppsForGuard();
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "未获取到应用列表", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] names = new String[apps.size()];
+        final boolean[] checked = new boolean[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            AppChoice a = apps.get(i);
+            names[i] = a.label + "\n" + a.pkg;
+            checked[i] = fcmConfig.guardProtectList.contains(a.pkg);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("防安全中心 (DeviceGuard) 强杀名单")
+                .setMultiChoiceItems(names, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+                        checked[which] = isChecked;
+                    }
+                })
+                .setPositiveButton("保存生效", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        fcmConfig.guardProtectList.clear();
+                        for (int i = 0; i < apps.size(); i++) {
+                            if (checked[i]) fcmConfig.guardProtectList.add(apps.get(i).pkg);
+                        }
+                        pushFcmConfig();
+                        refreshFcmListsSummary();
+                        Toast.makeText(MainActivity.this, "已更新防强杀保护名单", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshFcmListsSummary() {
+        if (fcmAllowSummaryTv == null || guardProtectSummaryTv == null) return;
+        PackageManager pm = getPackageManager();
+        List<String> fcmNames = new ArrayList<>();
+        for (String p : fcmConfig.fcmAllowList) {
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(p, 0);
+                fcmNames.add(pm.getApplicationLabel(ai).toString());
+            } catch (Throwable ignored) {}
+        }
+        List<String> gdNames = new ArrayList<>();
+        for (String p : fcmConfig.guardProtectList) {
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(p, 0);
+                gdNames.add(pm.getApplicationLabel(ai).toString());
+            } catch (Throwable ignored) {}
+        }
+        fcmAllowSummaryTv.setText("FCM 唤醒白名单（本机已装 " + fcmNames.size() + " 个）："
+                + (fcmNames.isEmpty() ? "未勾选" : joinLabels(fcmNames)));
+        guardProtectSummaryTv.setText("防安全中心强杀保护（本机已装 " + gdNames.size() + " 个 + 全部 FCM 白名单）："
+                + (gdNames.isEmpty() ? "未勾选" : joinLabels(gdNames)));
+    }
+
+    private static String joinLabels(List<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append("、");
+            sb.append(items.get(i));
+        }
+        return sb.toString();
+    }
+
+    private void pingFcmHook() {
+        fcmHookActive = false;
+        Intent ping = new Intent(FcmConfig.ACTION_PING);
+        ping.setPackage("android");
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!fcmHookActive) updateFcmStatusUi(false);
+            }
+        }, 900L);
+    }
+
+    private void pushFcmConfig() {
+        fcmConfig.saveApp(this);
+        sendBroadcast(fcmConfig.toConfigBroadcastIntent());
+    }
+
+    private void updateFcmStatusUi(boolean active) {
+        if (fcmStatusCard == null) return;
+        boolean hasCnFeature = false;
+        try {
+            hasCnFeature = getPackageManager().hasSystemFeature("cn.google.services");
+        } catch (Throwable ignored) {}
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(active ? 0xFF065F46 : 0xFF7F1D1D);
+        fcmStatusCard.setBackground(bg);
+
+        if (active) {
+            fcmStatusTitle.setText("系统框架 FCM 增强运行中 ✓");
+            String cnStr = !hasCnFeature
+                    ? "已清除 ✓（完整国际版 GMS）"
+                    : "仍存在（请开启去国行开关并重启）";
+            fcmStatusSub.setText("国行 cn.google.services 限制：" + cnStr);
+            fcmMetricsTv.setText("已强行唤醒 FCM：" + fcmWakeCount + " 次 · 拦截安全中心强杀：" + fcmDgBlockCount
+                    + " 次 · 已发心跳：" + fcmHeartbeatCount + " 次\n最近唤醒：" + fcmLastWakeInfo
+                    + "\n最近拦截：" + fcmLastDgBlockInfo);
+        } else {
+            fcmStatusTitle.setText("等待系统框架 (android) Hook 生效");
+            fcmStatusSub.setText("请在 LSPosed「myui系统增强」作用域中勾选「系统框架 (android)」，然后重启一次手机。");
+            fcmMetricsTv.setText("当前系统 cn.google.services 状态：" + (hasCnFeature ? "存在（国行受限）" : "已清除 ✓"));
+        }
+    }
+
     // ==================== Lifecycle & IPC ====================
     @Override
     protected void onResume() {
@@ -940,7 +1326,9 @@ public class MainActivity extends Activity {
         pingSystemUI();
         pingPinHook();
         pingNotesHook();
+        pingFcmHook();
         refreshTodoPreview();
+        refreshFcmListsSummary();
         if (activeTab == 3) checkTripDaemonAsync();
     }
 
@@ -976,6 +1364,17 @@ public class MainActivity extends Activity {
                         TodoCache.saveSnapshot(MainActivity.this, json);
                         refreshTodoPreview();
                     }
+                } else if (FcmConfig.ACTION_PONG.equals(act)) {
+                    fcmHookActive = true;
+                    fcmCnGmsStripped = intent.getBooleanExtra("cnGmsStripped", false);
+                    fcmWakeCount = intent.getIntExtra("wakeCount", 0);
+                    fcmDgBlockCount = intent.getIntExtra("dgBlockCount", 0);
+                    fcmHeartbeatCount = intent.getIntExtra("heartbeatCount", 0);
+                    String lw = intent.getStringExtra("lastWakeInfo");
+                    String ld = intent.getStringExtra("lastDgBlockInfo");
+                    if (lw != null) fcmLastWakeInfo = lw;
+                    if (ld != null) fcmLastDgBlockInfo = ld;
+                    updateFcmStatusUi(true);
                 }
             }
         };
@@ -984,6 +1383,7 @@ public class MainActivity extends Activity {
         f.addAction(PinUnlockHook.ACTION_PIN_PONG);
         f.addAction(NotesConfig.ACTION_PONG);
         f.addAction(NotesConfig.ACTION_TODOS_SNAPSHOT);
+        f.addAction(FcmConfig.ACTION_PONG);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pongReceiver, f);
     }
