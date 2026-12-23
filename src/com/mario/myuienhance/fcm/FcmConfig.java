@@ -48,6 +48,8 @@ public final class FcmConfig {
 
     public static final String[] DEFAULT_GUARD_PKGS = new String[] {
             "com.follow.clash",
+            "com.huawei.hwid",
+            "one.yufz.hmspush",
             "com.tencent.mm",
             "com.microsoft.office.outlook",
             "org.telegram.messenger",
@@ -62,6 +64,7 @@ public final class FcmConfig {
     public boolean fcmEnabled = true;
     public boolean removeCnGms = true;
     public boolean blockDeviceGuardKill = true;
+    public boolean hmsSelfStartBypass = true;
     public boolean heartbeatEnabled = true;
     public int heartbeatIntervalSec = 240;
 
@@ -88,6 +91,7 @@ public final class FcmConfig {
             o.put("fcmEnabled", fcmEnabled);
             o.put("removeCnGms", removeCnGms);
             o.put("blockDeviceGuardKill", blockDeviceGuardKill);
+            o.put("hmsSelfStartBypass", hmsSelfStartBypass);
             o.put("heartbeatEnabled", heartbeatEnabled);
             o.put("heartbeatIntervalSec", clampHeartbeat(heartbeatIntervalSec));
 
@@ -112,6 +116,7 @@ public final class FcmConfig {
             c.fcmEnabled = o.optBoolean("fcmEnabled", true);
             c.removeCnGms = o.optBoolean("removeCnGms", true);
             c.blockDeviceGuardKill = o.optBoolean("blockDeviceGuardKill", true);
+            c.hmsSelfStartBypass = o.optBoolean("hmsSelfStartBypass", true);
             c.heartbeatEnabled = o.optBoolean("heartbeatEnabled", true);
             c.heartbeatIntervalSec = clampHeartbeat(o.optInt("heartbeatIntervalSec", 240));
 

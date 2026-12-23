@@ -21,20 +21,30 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -68,7 +78,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.4.2";
+    private static final String VERSION = "1.4.3";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
 
     private IslandConfig islandConfig;
@@ -116,21 +126,28 @@ public class MainActivity extends Activity {
     private TextView todoSummaryTv;
     private LinearLayout todoPreviewList;
 
-    // FCM tab refs
+    // FCM + HMS unified push tab refs
     private LinearLayout fcmStatusCard;
     private TextView fcmStatusTitle;
     private TextView fcmStatusSub;
     private TextView fcmMetricsTv;
+    private TextView hmsStatusSummaryTv;
+    private TextView hmsScanCountTv;
+    private TextView hmsBrowseBtn;
     private TextView fcmAllowSummaryTv;
     private LinearLayout fcmScannedListContainer;
     private TextView guardProtectSummaryTv;
     private List<AppChoice> lastScannedFcmApps = new ArrayList<>();
+    private List<HmsAppChoice> lastScannedHmsApps = new ArrayList<>();
+    private boolean pushScanRunning = false;
     private boolean fcmCnGmsStripped = false;
     private int fcmWakeCount = 0;
     private int fcmDgBlockCount = 0;
+    private int fcmHmsBypassCount = 0;
     private int fcmHeartbeatCount = 0;
     private String fcmLastWakeInfo = "尚无记录";
     private String fcmLastDgBlockInfo = "尚无记录";
+    private String fcmLastHmsBypassInfo = "尚无记录";
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -218,7 +235,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.topMargin = dp(12);
 
-        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "FCM" };
+        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "推送" };
         for (int i = 0; i < 6; i++) {
             final int idx = i;
             TextView tv = new TextView(this);
@@ -1139,6 +1156,9 @@ public class MainActivity extends Activity {
         addSwitch(cfgCard, "防摩托罗拉安全中心 (DeviceGuard) 强杀保护名单应用", fcmConfig.blockDeviceGuardKill, new OnToggle() {
             public void onToggle(boolean v) { fcmConfig.blockDeviceGuardKill = v; pushFcmConfig(); }
         });
+        addSwitch(cfgCard, "放行华为推送 (HMS Core / HMSPush) 免受 Moto 自启动拦截", fcmConfig.hmsSelfStartBypass, new OnToggle() {
+            public void onToggle(boolean v) { fcmConfig.hmsSelfStartBypass = v; pushFcmConfig(); refreshHmsStatusCard(); }
+        });
         addSwitch(cfgCard, "定时发送 GMS 心跳保活（防国内 NAT 断连与推送延迟）", fcmConfig.heartbeatEnabled, new OnToggle() {
             public void onToggle(boolean v) { fcmConfig.heartbeatEnabled = v; pushFcmConfig(); }
         });
@@ -1167,6 +1187,39 @@ public class MainActivity extends Activity {
         cfgCard.addView(hbRow, hbrLp);
         root.addView(cfgCard);
 
+        root.addView(makeSectionHeader("华为 HMS 推送协同中心（国产非 FCM 应用推荐）"));
+        LinearLayout hmsCard = makeCard(0x14808080);
+
+        hmsStatusSummaryTv = new TextView(this);
+        hmsStatusSummaryTv.setText("正在检测 HMS Core 与 HMSPush 状态…");
+        hmsStatusSummaryTv.setTextSize(13f);
+        hmsStatusSummaryTv.setTypeface(Typeface.DEFAULT_BOLD);
+        hmsStatusSummaryTv.setLineSpacing(dp(2), 1f);
+        hmsCard.addView(hmsStatusSummaryTv);
+
+        hmsScanCountTv = new TextView(this);
+        hmsScanCountTv.setText("正在扫描本机内置华为推送 SDK 的应用…");
+        hmsScanCountTv.setTextSize(12f);
+        hmsScanCountTv.setAlpha(0.78f);
+        hmsScanCountTv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams hscLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hscLp.topMargin = dp(4);
+        hmsCard.addView(hmsScanCountTv, hscLp);
+
+        LinearLayout hmsBtnRow = new LinearLayout(this);
+        hmsBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams hmsBrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hmsBrLp.topMargin = dp(10);
+        hmsBrowseBtn = (TextView) makeActionBtn("查看支持 HMS 应用", 0xFFD97706, new View.OnClickListener() {
+            @Override public void onClick(View v) { showHmsAppsDialog(); }
+        });
+        hmsBtnRow.addView(hmsBrowseBtn);
+        hmsBtnRow.addView(makeActionBtn("打开 HMSPush", 0xFF0F766E, new View.OnClickListener() {
+            @Override public void onClick(View v) { launchHmsPushApp(); }
+        }));
+        hmsCard.addView(hmsBtnRow, hmsBrLp);
+        root.addView(hmsCard);
+
         root.addView(makeSectionHeader("本机支持 FCM 应用（自动扫描 · 开关即生效）"));
         LinearLayout listCard = makeCard(0x14808080);
 
@@ -1181,10 +1234,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sbrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sbrLp.topMargin = dp(8);
         sbrLp.bottomMargin = dp(6);
-        scanBtnRow.addView(makeActionBtn("重新扫描 FCM 应用", 0xFF0F766E, new View.OnClickListener() {
+        scanBtnRow.addView(makeActionBtn("重新扫描全部推送", 0xFF0F766E, new View.OnClickListener() {
             @Override public void onClick(View v) {
-                refreshFcmListsSummary();
-                Toast.makeText(MainActivity.this, "已扫描到 " + lastScannedFcmApps.size() + " 个内置 FCM 组件的应用", Toast.LENGTH_SHORT).show();
+                refreshFcmListsSummary(true);
             }
         }));
         scanBtnRow.addView(makeActionBtn("一键勾全 Play 版", 0xFF2563EB, new View.OnClickListener() {
@@ -1194,7 +1246,8 @@ public class MainActivity extends Activity {
                     if (a.playStore && fcmConfig.fcmAllowList.add(a.pkg)) added++;
                 }
                 pushFcmConfig();
-                refreshFcmListsSummary();
+                renderFcmScannedList();
+                refreshGuardSummaryOnly();
                 Toast.makeText(MainActivity.this,
                         added > 0 ? ("已新增勾选 " + added + " 个 Play 版应用") : "所有已装 Play 版 FCM 应用均已勾选",
                         Toast.LENGTH_SHORT).show();
@@ -1228,7 +1281,7 @@ public class MainActivity extends Activity {
 
         LinearLayout tipCard = makeCard(0x14808080);
         TextView tip = new TextView(this);
-        tip.setText("使用与省电说明：\n1. 上方列表会自动扫描手机内所有带 FCM 接收器的软件（含 Play 版、企业微信、钉钉、闲鱼、飞书、智能家居等），按需开启右侧开关即可；\n2. 不支持 FCM 但怕漏消息的软件（如 QQ、点外卖时的美团），可加入「防安全中心强杀保护名单」并在系统设置允许后台，配合 Android 16 原生冻结器省电不漏消息；\n3. 手动在系统设置点强行停止或卸载应用不受影响，仅拦截摩托安全中心 (DeviceGuard) 的后台强杀。");
+        tip.setText("FCM + HMS 分流建议：\n1. 海外版 / Play 版以及上方带 FCM 组件的应用优先走 FCM（开关即生效，自动受防强杀保护）；\n2. 不支持 FCM 的国产应用（如 QQ、支付宝、淘宝、美团、京东等）推荐走华为 HMSPush：在上方「查看支持 HMS 应用」中筛选「纯 HMS」，去 LSPosed 的 HMSPush 作用域勾选后，点一下应用即可打开注册；\n3. 同时支持 FCM 和 HMS 的双通道应用（如闲鱼、飞书、小红书）二选一即可，避免重复推送；防强杀仅拦截 Moto 安全中心，不影响手动强停或卸载。");
         tip.setTextSize(12.5f);
         tip.setAlpha(0.85f);
         tip.setLineSpacing(dp(3), 1f);
@@ -1246,10 +1299,359 @@ public class MainActivity extends Activity {
         boolean playStore;
     }
 
-    private List<AppChoice> scanFcmCapableApps() {
+    private static final class HmsAppChoice {
+        String pkg;
+        String label;
+        String versionName;
+        boolean hasFcm;
+    }
+
+    private void launchHmsPushApp() {
+        try {
+            Intent li = getPackageManager().getLaunchIntentForPackage("one.yufz.hmspush");
+            if (li != null) {
+                startActivity(li);
+            } else {
+                Toast.makeText(this, "未检测到 HMSPush (one.yufz.hmspush)", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "打开 HMSPush 失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshHmsStatusCard() {
+        if (hmsStatusSummaryTv == null || hmsScanCountTv == null) return;
         PackageManager pm = getPackageManager();
-        Set<String> pkgs = new LinkedHashSet<>();
+        String coreStr = "未安装";
+        try {
+            PackageInfo pi = pm.getPackageInfo("com.huawei.hwid", 0);
+            coreStr = "v" + (pi.versionName != null ? pi.versionName : "?") + " ✓";
+        } catch (Throwable ignored) {}
+        String pushStr = "未安装";
+        try {
+            PackageInfo pi = pm.getPackageInfo("one.yufz.hmspush", 0);
+            pushStr = "v" + (pi.versionName != null ? pi.versionName : "?") + " ✓";
+        } catch (Throwable ignored) {}
+
+        String bypassStr = fcmConfig.hmsSelfStartBypass ? "Moto 拦截放行：已开启 ✓" : "Moto 拦截放行：已关闭";
+        hmsStatusSummaryTv.setText("HMS Core：" + coreStr + " · HMSPush：" + pushStr + "\n" + bypassStr);
+
+        int totalHms = lastScannedHmsApps.size();
+        int dualCount = 0;
+        for (HmsAppChoice h : lastScannedHmsApps) {
+            if (h.hasFcm) dualCount++;
+        }
+        int pureHms = totalHms - dualCount;
+        hmsScanCountTv.setText("已扫描到 " + totalHms + " 个内置华为推送 SDK 应用（纯 HMS " + pureHms
+                + " 个 · 双通道 FCM+HMS " + dualCount + " 个）");
+        if (hmsBrowseBtn != null) {
+            hmsBrowseBtn.setText("查看支持 HMS 应用 (" + totalHms + ")");
+        }
+    }
+
+    private void showHmsAppsDialog() {
+        if (lastScannedHmsApps.isEmpty()) {
+            Toast.makeText(this, "正在扫描或未检测到支持华为 HMS 推送的应用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<HmsAppChoice> allHms = new ArrayList<>(lastScannedHmsApps);
+        final List<HmsAppChoice> filtered = new ArrayList<>(allHms);
+        final int[] mode = new int[] { 0 }; // 0=全部, 1=纯HMS, 2=双通道
+
+        int dualTotal = 0;
+        for (HmsAppChoice h : allHms) {
+            if (h.hasFcm) dualTotal++;
+        }
+        final int pureTotal = allHms.size() - dualTotal;
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(16), dp(10), dp(16), dp(4));
+
+        // Search box
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setCornerRadius(dp(12));
+        sBg.setColor(0x18808080);
+        searchRow.setBackground(sBg);
+        searchRow.setPadding(dp(12), dp(2), dp(8), dp(2));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("搜索应用名或包名（如 淘宝 / 美团 / qq）");
+        searchInput.setSingleLine(true);
+        searchInput.setTextSize(14f);
+        searchInput.setBackground(null);
+        searchInput.setPadding(0, dp(8), dp(6), dp(8));
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView clearBtn = new TextView(this);
+        clearBtn.setText("✕");
+        clearBtn.setTextSize(14f);
+        clearBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        clearBtn.setGravity(Gravity.CENTER);
+        clearBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        clearBtn.setAlpha(0.65f);
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { searchInput.setText(""); }
+        });
+        searchRow.addView(clearBtn);
+        container.addView(searchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Filter chips row: 全部 / 纯HMS / 双通道
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = dp(8);
+        crLp.bottomMargin = dp(6);
+        final TextView[] chips = new TextView[3];
+        String[] chipLabels = new String[] {
+                "全部(" + allHms.size() + ")",
+                "纯HMS(" + pureTotal + ")",
+                "双通道(" + dualTotal + ")"
+        };
+
+        final TextView countTv = new TextView(this);
+        countTv.setTextSize(11.5f);
+        countTv.setAlpha(0.72f);
+
+        final BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return filtered.size(); }
+            @Override public HmsAppChoice getItem(int pos) { return filtered.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                TextView titleTv;
+                TextView badgeTv;
+                TextView guardTv;
+                TextView pkgTv;
+                if (convertView == null) {
+                    row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+                    LinearLayout topLine = new LinearLayout(MainActivity.this);
+                    topLine.setOrientation(LinearLayout.HORIZONTAL);
+                    topLine.setGravity(Gravity.CENTER_VERTICAL);
+
+                    titleTv = new TextView(MainActivity.this);
+                    titleTv.setTextSize(14f);
+                    titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    titleTv.setSingleLine(true);
+                    topLine.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    guardTv = new TextView(MainActivity.this);
+                    guardTv.setText("防强杀");
+                    guardTv.setTextSize(9.5f);
+                    guardTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    guardTv.setTextColor(0xFFFFFFFF);
+                    guardTv.setPadding(dp(5), dp(1), dp(5), dp(1));
+                    GradientDrawable gBg = new GradientDrawable();
+                    gBg.setCornerRadius(dp(6));
+                    gBg.setColor(0xFF6D28D9);
+                    guardTv.setBackground(gBg);
+                    LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    gLp.leftMargin = dp(4);
+                    topLine.addView(guardTv, gLp);
+
+                    badgeTv = new TextView(MainActivity.this);
+                    badgeTv.setTextSize(9.5f);
+                    badgeTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    badgeTv.setTextColor(0xFFFFFFFF);
+                    badgeTv.setPadding(dp(6), dp(1), dp(6), dp(1));
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    bLp.leftMargin = dp(4);
+                    topLine.addView(badgeTv, bLp);
+
+                    row.addView(topLine);
+
+                    pkgTv = new TextView(MainActivity.this);
+                    pkgTv.setTextSize(11.2f);
+                    pkgTv.setAlpha(0.62f);
+                    pkgTv.setSingleLine(true);
+                    row.addView(pkgTv);
+
+                    row.setTag(new Object[] { titleTv, badgeTv, guardTv, pkgTv });
+                } else {
+                    row = (LinearLayout) convertView;
+                    Object[] h = (Object[]) row.getTag();
+                    titleTv = (TextView) h[0];
+                    badgeTv = (TextView) h[1];
+                    guardTv = (TextView) h[2];
+                    pkgTv = (TextView) h[3];
+                }
+                HmsAppChoice a = filtered.get(position);
+                titleTv.setText(a.label);
+                String ver = (a.versionName != null && !a.versionName.isEmpty()) ? (" · v" + a.versionName) : "";
+                pkgTv.setText(a.pkg + ver);
+
+                boolean fcmOn = fcmConfig.fcmAllowList.contains(a.pkg);
+                GradientDrawable bBg = new GradientDrawable();
+                bBg.setCornerRadius(dp(6));
+                if (fcmOn) {
+                    badgeTv.setText("已开FCM");
+                    bBg.setColor(0xFF059669);
+                } else if (a.hasFcm) {
+                    badgeTv.setText("FCM+HMS");
+                    bBg.setColor(0xFF3B82F6);
+                } else {
+                    badgeTv.setText("纯HMS");
+                    bBg.setColor(0xFFD97706);
+                }
+                badgeTv.setBackground(bBg);
+
+                guardTv.setVisibility(fcmConfig.isGuardProtected(a.pkg) ? View.VISIBLE : View.GONE);
+                return row;
+            }
+        };
+
+        final Runnable applyFilter = new Runnable() {
+            @Override public void run() {
+                String q = searchInput.getText() != null ? searchInput.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+                clearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                filtered.clear();
+                for (HmsAppChoice a : allHms) {
+                    if (mode[0] == 1 && a.hasFcm) continue;
+                    if (mode[0] == 2 && !a.hasFcm) continue;
+                    if (!q.isEmpty() && !a.label.toLowerCase(Locale.ROOT).contains(q)
+                            && !a.pkg.toLowerCase(Locale.ROOT).contains(q)) {
+                        continue;
+                    }
+                    filtered.add(a);
+                }
+                for (int i = 0; i < 3; i++) {
+                    boolean sel = (i == mode[0]);
+                    GradientDrawable cBg = new GradientDrawable();
+                    cBg.setCornerRadius(dp(10));
+                    cBg.setColor(sel ? 0xFFD97706 : 0x20808080);
+                    chips[i].setBackground(cBg);
+                    chips[i].setTextColor(sel ? 0xFFFFFFFF : 0xCC9CA3AF);
+                }
+                countTv.setText("点击任意应用可快捷打开注册、查看详情或切换防强杀 · 当前 " + filtered.size() + " 个");
+                adapter.notifyDataSetChanged();
+            }
+        };
+
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView chip = new TextView(this);
+            chip.setText(chipLabels[i]);
+            chip.setTextSize(12f);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = dp(3);
+            lp.rightMargin = dp(3);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    mode[0] = idx;
+                    applyFilter.run();
+                }
+            });
+            chips[i] = chip;
+            chipRow.addView(chip);
+        }
+        container.addView(chipRow, crLp);
+
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(6);
+        container.addView(countTv, cLp);
+
+        ListView lv = new ListView(this);
+        lv.setAdapter(adapter);
+        lv.setDividerHeight(dp(1));
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= filtered.size()) return;
+                final HmsAppChoice app = filtered.get(position);
+                final boolean inGuard = fcmConfig.guardProtectList.contains(app.pkg);
+                String[] actions = new String[] {
+                        "打开应用（触发 HMS 推送注册）",
+                        "打开系统应用详情（可强行停止）",
+                        inGuard ? "移出防安全中心强杀名单" : "加入防安全中心强杀名单"
+                };
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(app.label)
+                        .setItems(actions, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                if (which == 0) {
+                                    try {
+                                        Intent li = getPackageManager().getLaunchIntentForPackage(app.pkg);
+                                        if (li != null) startActivity(li);
+                                        else Toast.makeText(MainActivity.this, "该应用没有桌面启动入口", Toast.LENGTH_SHORT).show();
+                                    } catch (Throwable t) {
+                                        Toast.makeText(MainActivity.this, "打开失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+                                    }
+                                } else if (which == 1) {
+                                    try {
+                                        Intent si = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:" + app.pkg));
+                                        startActivity(si);
+                                    } catch (Throwable t) {
+                                        Toast.makeText(MainActivity.this, "打开应用信息失败", Toast.LENGTH_SHORT).show();
+                                    }
+                                } else if (which == 2) {
+                                    if (inGuard) fcmConfig.guardProtectList.remove(app.pkg);
+                                    else fcmConfig.guardProtectList.add(app.pkg);
+                                    pushFcmConfig();
+                                    refreshGuardSummaryOnly();
+                                    adapter.notifyDataSetChanged();
+                                    Toast.makeText(MainActivity.this,
+                                            inGuard ? ("已移出防强杀：" + app.label) : ("已加入防强杀：" + app.label),
+                                            Toast.LENGTH_SHORT).show();
+                                }
+                            }
+                        })
+                        .show();
+            }
+        });
+        int listHeight = Math.min(dp(380), Math.round(getResources().getDisplayMetrics().heightPixels * 0.45f));
+        container.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight));
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { applyFilter.run(); }
+        });
+        applyFilter.run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("本机支持华为 HMS 推送的应用")
+                .setView(container)
+                .setPositiveButton("打开 HMSPush", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) { launchHmsPushApp(); }
+                })
+                .setNegativeButton("关闭", null)
+                .create();
+        dialog.show();
+        try {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static final class PushScanResult {
+        final List<AppChoice> fcmApps = new ArrayList<>();
+        final List<HmsAppChoice> hmsApps = new ArrayList<>();
+    }
+
+    private PushScanResult scanPushCapableApps() {
+        PackageManager pm = getPackageManager();
+        Set<String> fcmPkgs = new LinkedHashSet<>();
+        Set<String> hmsPkgs = new LinkedHashSet<>();
         int qFlags = PackageManager.MATCH_ALL | PackageManager.MATCH_DISABLED_COMPONENTS;
+
+        // 1. Intent queries for FCM
         try {
             Intent q1 = new Intent("com.google.android.c2dm.intent.RECEIVE");
             q1.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
@@ -1257,7 +1659,7 @@ public class MainActivity extends Activity {
             if (r1 != null) {
                 for (ResolveInfo ri : r1) {
                     if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                        pkgs.add(ri.activityInfo.packageName);
+                        fcmPkgs.add(ri.activityInfo.packageName);
                     }
                 }
             }
@@ -1269,59 +1671,104 @@ public class MainActivity extends Activity {
             if (r2 != null) {
                 for (ResolveInfo ri : r2) {
                     if (ri.serviceInfo != null && ri.serviceInfo.packageName != null) {
-                        pkgs.add(ri.serviceInfo.packageName);
+                        fcmPkgs.add(ri.serviceInfo.packageName);
                     }
                 }
             }
         } catch (Throwable ignored) {}
 
-        // Fallback deep scan across all installed packages (catches stopped/exported=false Firebase components)
+        // 2. Intent queries for Huawei HMS Push
+        try {
+            Intent h1 = new Intent("com.huawei.android.push.intent.REGISTRATION");
+            h1.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            List<ResolveInfo> hr1 = pm.queryBroadcastReceivers(h1, qFlags);
+            if (hr1 != null) {
+                for (ResolveInfo ri : hr1) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        hmsPkgs.add(ri.activityInfo.packageName);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        String[] hmsSvcActions = new String[] {
+                "com.huawei.push.msg.NOTIFY_MSG",
+                "com.huawei.push.action.MESSAGING_EVENT"
+        };
+        for (String act : hmsSvcActions) {
+            try {
+                Intent h2 = new Intent(act);
+                h2.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+                List<ResolveInfo> hr2 = pm.queryIntentServices(h2, qFlags);
+                if (hr2 != null) {
+                    for (ResolveInfo ri : hr2) {
+                        if (ri.serviceInfo != null && ri.serviceInfo.packageName != null) {
+                            hmsPkgs.add(ri.serviceInfo.packageName);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        // 3. Single-pass deep scan over installed packages (catches stopped/non-exported & Moto-filtered apps)
         try {
             int pFlags = PackageManager.GET_RECEIVERS | PackageManager.GET_SERVICES | PackageManager.MATCH_DISABLED_COMPONENTS;
             List<PackageInfo> allPkgs = pm.getInstalledPackages(pFlags);
             if (allPkgs != null) {
                 for (PackageInfo pi : allPkgs) {
-                    if (pi == null || pi.packageName == null || pkgs.contains(pi.packageName)) continue;
+                    if (pi == null || pi.packageName == null) continue;
+                    String p = pi.packageName;
+                    boolean needFcm = !fcmPkgs.contains(p);
+                    boolean needHms = !hmsPkgs.contains(p);
+                    if (!needFcm && !needHms) continue;
+
                     boolean hasFcm = false;
+                    boolean hasHms = false;
                     if (pi.receivers != null) {
                         for (ActivityInfo ri : pi.receivers) {
-                            if (ri != null && ri.name != null) {
-                                String n = ri.name.toLowerCase(Locale.US);
-                                if (n.contains("firebaseinstanceidreceiver") || n.contains("gcmreceiver")
-                                        || n.contains("fcmreceiver") || n.contains("firebasemessaging")) {
-                                    hasFcm = true;
-                                    break;
-                                }
+                            if (ri == null || ri.name == null) continue;
+                            String n = ri.name.toLowerCase(Locale.US);
+                            if (needFcm && !hasFcm && (n.contains("firebaseinstanceidreceiver") || n.contains("gcmreceiver")
+                                    || n.contains("fcmreceiver") || n.contains("firebasemessaging"))) {
+                                hasFcm = true;
                             }
+                            if (needHms && !hasHms && (n.contains("com.huawei.hms.support.api.push.pushreceiver")
+                                    || n.contains("com.huawei.hms.support.api.push.pushmsgreceiver")
+                                    || n.contains("huaweipushreceiver"))) {
+                                hasHms = true;
+                            }
+                            if ((!needFcm || hasFcm) && (!needHms || hasHms)) break;
                         }
                     }
-                    if (!hasFcm && pi.services != null) {
+                    if (((needFcm && !hasFcm) || (needHms && !hasHms)) && pi.services != null) {
                         for (ServiceInfo si : pi.services) {
-                            if (si != null && si.name != null) {
-                                String n = si.name.toLowerCase(Locale.US);
-                                if (n.contains("firebasemessagingservice") || n.contains("wcfirebasemessaging")
-                                        || n.contains("fcminstanceid") || n.contains("firebase.pushnotification")) {
-                                    hasFcm = true;
-                                    break;
-                                }
+                            if (si == null || si.name == null) continue;
+                            String n = si.name.toLowerCase(Locale.US);
+                            if (needFcm && !hasFcm && (n.contains("firebasemessagingservice") || n.contains("wcfirebasemessaging")
+                                    || n.contains("fcminstanceid") || n.contains("firebase.pushnotification"))) {
+                                hasFcm = true;
                             }
+                            if (needHms && !hasHms && (n.contains("com.huawei.hms.support.api.push.service.hmsmsgservice")
+                                    || n.contains("hmsmessageservice") || n.contains("huaweipushmessageservice"))) {
+                                hasHms = true;
+                            }
+                            if ((!needFcm || hasFcm) && (!needHms || hasHms)) break;
                         }
                     }
-                    if (hasFcm) pkgs.add(pi.packageName);
+                    if (hasFcm) fcmPkgs.add(p);
+                    if (hasHms) hmsPkgs.add(p);
                 }
             }
         } catch (Throwable ignored) {}
 
-        // Always include currently selected packages if installed
-        pkgs.addAll(fcmConfig.fcmAllowList);
+        // Always include currently enabled FCM packages if installed
+        fcmPkgs.addAll(fcmConfig.fcmAllowList);
 
-        List<AppChoice> list = new ArrayList<>();
-        for (String p : pkgs) {
+        PushScanResult res = new PushScanResult();
+        for (String p : fcmPkgs) {
             if ("com.google.android.gms".equals(p) || "com.android.vending".equals(p)) continue;
             if (getPackageName().equals(p)) continue;
             try {
                 ApplicationInfo ai = pm.getApplicationInfo(p, 0);
-                // Keep user apps or updated system apps (like Gmail / Moto Recorder / Smart Connect)
                 boolean isUser = (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0
                         || (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
                         || "com.google.android.gm".equals(p);
@@ -1340,10 +1787,33 @@ public class MainActivity extends Activity {
                     String inst = pm.getInstallSourceInfo(p).getInstallingPackageName();
                     ac.playStore = "com.android.vending".equals(inst);
                 } catch (Throwable ignored) {}
-                list.add(ac);
+                res.fcmApps.add(ac);
             } catch (Throwable ignored) {}
         }
-        Collections.sort(list, new Comparator<AppChoice>() {
+
+        for (String p : hmsPkgs) {
+            if ("com.huawei.hwid".equals(p) || "one.yufz.hmspush".equals(p) || getPackageName().equals(p)) continue;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(p, 0);
+                boolean isUser = (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                        || (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+                if (!isUser) continue;
+                HmsAppChoice hc = new HmsAppChoice();
+                hc.pkg = p;
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                hc.label = lbl != null ? lbl.toString() : p;
+                try {
+                    PackageInfo pi = pm.getPackageInfo(p, 0);
+                    hc.versionName = (pi != null && pi.versionName != null) ? pi.versionName : "";
+                } catch (Throwable ignored) {
+                    hc.versionName = "";
+                }
+                hc.hasFcm = fcmPkgs.contains(p);
+                res.hmsApps.add(hc);
+            } catch (Throwable ignored) {}
+        }
+
+        Collections.sort(res.fcmApps, new Comparator<AppChoice>() {
             @Override public int compare(AppChoice a, AppChoice b) {
                 boolean ca = fcmConfig.fcmAllowList.contains(a.pkg);
                 boolean cb = fcmConfig.fcmAllowList.contains(b.pkg);
@@ -1352,8 +1822,15 @@ public class MainActivity extends Activity {
                 return a.label.compareToIgnoreCase(b.label);
             }
         });
-        android.util.Log.i("MYUI-FcmScan", "Scanned FCM-capable apps count=" + list.size());
-        return list;
+        Collections.sort(res.hmsApps, new Comparator<HmsAppChoice>() {
+            @Override public int compare(HmsAppChoice a, HmsAppChoice b) {
+                // Pure HMS apps first (best candidates for HMSPush), then dual-channel
+                if (a.hasFcm != b.hasFcm) return a.hasFcm ? 1 : -1;
+                return a.label.compareToIgnoreCase(b.label);
+            }
+        });
+        android.util.Log.i("MYUI-PushScan", "Scanned push apps: fcm=" + res.fcmApps.size() + " hms=" + res.hmsApps.size());
+        return res;
     }
 
     private List<AppChoice> scanUserAppsForGuard() {
@@ -1390,40 +1867,221 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "未获取到应用列表", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String[] names = new String[apps.size()];
-        final boolean[] checked = new boolean[apps.size()];
-        for (int i = 0; i < apps.size(); i++) {
-            AppChoice a = apps.get(i);
-            names[i] = a.label + "\n" + a.pkg;
-            checked[i] = fcmConfig.guardProtectList.contains(a.pkg);
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("防安全中心 (DeviceGuard) 强杀名单")
-                .setMultiChoiceItems(names, checked, new DialogInterface.OnMultiChoiceClickListener() {
-                    @Override public void onClick(DialogInterface dialog, int which, boolean isChecked) {
-                        checked[which] = isChecked;
-                    }
-                })
-                .setPositiveButton("保存生效", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface dialog, int which) {
-                        fcmConfig.guardProtectList.clear();
-                        for (int i = 0; i < apps.size(); i++) {
-                            if (checked[i]) fcmConfig.guardProtectList.add(apps.get(i).pkg);
+        final Set<String> selected = new LinkedHashSet<>(fcmConfig.guardProtectList);
+        final List<AppChoice> filtered = new ArrayList<>(apps);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(16), dp(10), dp(16), dp(4));
+
+        // Search row (input + clear button)
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setCornerRadius(dp(12));
+        sBg.setColor(0x18808080);
+        searchRow.setBackground(sBg);
+        searchRow.setPadding(dp(12), dp(2), dp(8), dp(2));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("搜索应用名或包名（如 淘宝 / qq / hms）");
+        searchInput.setSingleLine(true);
+        searchInput.setTextSize(14f);
+        searchInput.setBackground(null);
+        searchInput.setPadding(0, dp(8), dp(6), dp(8));
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView clearBtn = new TextView(this);
+        clearBtn.setText("✕");
+        clearBtn.setTextSize(14f);
+        clearBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        clearBtn.setGravity(Gravity.CENTER);
+        clearBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        clearBtn.setAlpha(0.65f);
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { searchInput.setText(""); }
+        });
+        searchRow.addView(clearBtn);
+        container.addView(searchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Status count line
+        final TextView countTv = new TextView(this);
+        countTv.setTextSize(12f);
+        countTv.setAlpha(0.72f);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.topMargin = dp(8);
+        cLp.bottomMargin = dp(6);
+        container.addView(countTv, cLp);
+
+        final Runnable updateCount = new Runnable() {
+            @Override public void run() {
+                int selInstalled = 0;
+                for (AppChoice a : apps) {
+                    if (selected.contains(a.pkg)) selInstalled++;
+                }
+                countTv.setText("已勾选 " + selInstalled + " 个 · 显示 " + filtered.size() + " / " + apps.size() + " 个应用");
+            }
+        };
+        updateCount.run();
+
+        // Filterable ListView
+        final BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return filtered.size(); }
+            @Override public AppChoice getItem(int pos) { return filtered.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                TextView titleTv;
+                TextView pkgTv;
+                CheckBox cb;
+                if (convertView == null) {
+                    row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+                    LinearLayout col = new LinearLayout(MainActivity.this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+
+                    titleTv = new TextView(MainActivity.this);
+                    titleTv.setTextSize(14f);
+                    titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    titleTv.setSingleLine(true);
+                    col.addView(titleTv);
+
+                    pkgTv = new TextView(MainActivity.this);
+                    pkgTv.setTextSize(11.5f);
+                    pkgTv.setAlpha(0.62f);
+                    pkgTv.setSingleLine(true);
+                    col.addView(pkgTv);
+
+                    row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    cb = new CheckBox(MainActivity.this);
+                    cb.setClickable(false);
+                    cb.setFocusable(false);
+                    cb.setFocusableInTouchMode(false);
+                    row.addView(cb);
+
+                    row.setTag(new Object[] { titleTv, pkgTv, cb });
+                } else {
+                    row = (LinearLayout) convertView;
+                    Object[] h = (Object[]) row.getTag();
+                    titleTv = (TextView) h[0];
+                    pkgTv = (TextView) h[1];
+                    cb = (CheckBox) h[2];
+                }
+                AppChoice a = filtered.get(position);
+                titleTv.setText(a.label);
+                pkgTv.setText(a.pkg);
+                cb.setChecked(selected.contains(a.pkg));
+                return row;
+            }
+        };
+
+        ListView lv = new ListView(this);
+        lv.setAdapter(adapter);
+        lv.setDividerHeight(dp(1));
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= filtered.size()) return;
+                String pkg = filtered.get(position).pkg;
+                if (selected.contains(pkg)) selected.remove(pkg);
+                else selected.add(pkg);
+                updateCount.run();
+                adapter.notifyDataSetChanged();
+            }
+        });
+        int listHeight = Math.min(dp(400), Math.round(getResources().getDisplayMetrics().heightPixels * 0.48f));
+        container.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight));
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                String q = s != null ? s.toString().trim().toLowerCase(Locale.ROOT) : "";
+                clearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                filtered.clear();
+                if (q.isEmpty()) {
+                    filtered.addAll(apps);
+                } else {
+                    for (AppChoice a : apps) {
+                        if (a.label.toLowerCase(Locale.ROOT).contains(q)
+                                || a.pkg.toLowerCase(Locale.ROOT).contains(q)) {
+                            filtered.add(a);
                         }
+                    }
+                }
+                updateCount.run();
+                adapter.notifyDataSetChanged();
+            }
+        });
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("防安全中心 (DeviceGuard) 强杀名单")
+                .setView(container)
+                .setPositiveButton("保存生效", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        fcmConfig.guardProtectList.clear();
+                        fcmConfig.guardProtectList.addAll(selected);
                         pushFcmConfig();
                         refreshFcmListsSummary();
                         Toast.makeText(MainActivity.this, "已更新防强杀保护名单", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        dialog.show();
+        try {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void refreshFcmListsSummary() {
-        if (fcmAllowSummaryTv == null || guardProtectSummaryTv == null || fcmScannedListContainer == null) return;
-        PackageManager pm = getPackageManager();
-        lastScannedFcmApps = scanFcmCapableApps();
+        refreshFcmListsSummary(false);
+    }
 
+    private void refreshFcmListsSummary(final boolean showToast) {
+        if (fcmAllowSummaryTv == null || guardProtectSummaryTv == null || fcmScannedListContainer == null) return;
+        refreshGuardSummaryOnly();
+        refreshHmsStatusCard();
+        if (pushScanRunning) return;
+        pushScanRunning = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final PushScanResult res = scanPushCapableApps();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        pushScanRunning = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        lastScannedFcmApps = res.fcmApps;
+                        lastScannedHmsApps = res.hmsApps;
+                        renderFcmScannedList();
+                        refreshHmsStatusCard();
+                        refreshGuardSummaryOnly();
+                        if (showToast) {
+                            Toast.makeText(MainActivity.this,
+                                    "扫描完成：FCM " + lastScannedFcmApps.size() + " 个 · HMS " + lastScannedHmsApps.size() + " 个",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        }, "MYUI-PushScan").start();
+    }
+
+    private void renderFcmScannedList() {
+        if (fcmAllowSummaryTv == null || fcmScannedListContainer == null) return;
         int enabledCount = 0;
         for (AppChoice a : lastScannedFcmApps) {
             if (fcmConfig.fcmAllowList.contains(a.pkg)) enabledCount++;
@@ -1509,7 +2167,11 @@ public class MainActivity extends Activity {
                 fcmScannedListContainer.addView(row);
             }
         }
+    }
 
+    private void refreshGuardSummaryOnly() {
+        if (guardProtectSummaryTv == null) return;
+        PackageManager pm = getPackageManager();
         List<String> gdNames = new ArrayList<>();
         for (String p : fcmConfig.guardProtectList) {
             try {
@@ -1565,8 +2227,9 @@ public class MainActivity extends Activity {
                     ? (fcmCnGmsStripped ? "已清除 ✓（方案 B 纯 LSPosed 生效）" : "已清除 ✓（完整国际版 GMS）")
                     : "仍存在（请开启去国行开关并重启）";
             fcmStatusSub.setText("国行 cn.google.services 限制：" + cnStr);
-            fcmMetricsTv.setText("已强行唤醒 FCM：" + fcmWakeCount + " 次 · 拦截安全中心强杀：" + fcmDgBlockCount
-                    + " 次 · 已发心跳：" + fcmHeartbeatCount + " 次\n最近唤醒：" + fcmLastWakeInfo
+            fcmMetricsTv.setText("已强行唤醒 FCM：" + fcmWakeCount + " 次 · 放行 HMS 推送：" + fcmHmsBypassCount
+                    + " 次 · 拦截强杀：" + fcmDgBlockCount + " 次 · 心跳：" + fcmHeartbeatCount + " 次\n最近唤醒：" + fcmLastWakeInfo
+                    + "\n最近 HMS 放行：" + fcmLastHmsBypassInfo
                     + "\n最近拦截：" + fcmLastDgBlockInfo);
         } else {
             fcmStatusTitle.setText("等待系统框架 (android) Hook 生效");
@@ -1625,11 +2288,14 @@ public class MainActivity extends Activity {
                     fcmCnGmsStripped = intent.getBooleanExtra("cnGmsStripped", false);
                     fcmWakeCount = intent.getIntExtra("wakeCount", 0);
                     fcmDgBlockCount = intent.getIntExtra("dgBlockCount", 0);
+                    fcmHmsBypassCount = intent.getIntExtra("hmsBypassCount", 0);
                     fcmHeartbeatCount = intent.getIntExtra("heartbeatCount", 0);
                     String lw = intent.getStringExtra("lastWakeInfo");
                     String ld = intent.getStringExtra("lastDgBlockInfo");
+                    String lh = intent.getStringExtra("lastHmsBypassInfo");
                     if (lw != null) fcmLastWakeInfo = lw;
                     if (ld != null) fcmLastDgBlockInfo = ld;
+                    if (lh != null) fcmLastHmsBypassInfo = lh;
                     updateFcmStatusUi(true);
                 }
             }

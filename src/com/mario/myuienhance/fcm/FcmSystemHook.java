@@ -26,22 +26,29 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * myui系统增强 - 系统框架 (android) FCM 推送增强 + 方案B去国行GMS + 防安全中心强杀
+ * myui系统增强 - 系统框架 (android) FCM/HMS 推送增强 + 方案B去国行GMS + 防安全中心强杀
  * 作者: Mario
  *
  * 1. 方案 B 去除国行 GMS 限制：在 SystemConfig 与 PackageManagerService 阶段移除 cn.google.services 与 services_updater
- * 2. FCM 强行唤醒停止应用 + 解除 Doze 延迟：Hook BroadcastController.broadcastIntentLockedTraced
+ * 2. FCM / HMS 推送强行唤醒停止应用 + 解除 Doze 延迟：Hook BroadcastController.broadcastIntentLockedTraced
  * 3. 定时 MCS 心跳保活：通过 AlarmManager.setAndAllowWhileIdle 定期向 GMS 发送 MCS_HEARTBEAT
  * 4. 防摩托罗拉安全中心 (com.motorola.deviceguard) 误杀：Hook AMS.forceStopPackageInternalLocked 放行白名单应用
+ * 5. 放行华为 HMS 推送免受 Moto 自启动拦截：Hook MotoBatteryCareServiceInternalImpl.isSelfStartAllowed
  */
 public final class FcmSystemHook implements IXposedHookLoadPackage {
     private static final String TAG = "MYUIEnhance-FCM";
     private static final String GMS_PKG = "com.google.android.gms";
+    private static final String HMS_CORE_PKG = "com.huawei.hwid";
+    private static final String HMS_PUSH_PKG = "one.yufz.hmspush";
     private static final String DEVICE_GUARD_PKG = "com.motorola.deviceguard";
     private static final String FEATURE_CN_GMS = "cn.google.services";
     private static final String FEATURE_CN_UPDATER = "com.google.android.feature.services_updater";
     private static final String ACTION_C2DM_RECEIVE = "com.google.android.c2dm.intent.RECEIVE";
     private static final String ACTION_FIREBASE_MSG = "com.google.firebase.MESSAGING_EVENT";
+    private static final String ACTION_HMS_RECEIVE = "com.huawei.android.push.intent.RECEIVE";
+    private static final String ACTION_HMS_PUSH = "com.huawei.intent.action.PUSH";
+    private static final String ACTION_HMS_PUSH_DELAY = "com.huawei.intent.action.PUSH_DELAY_NOTIFY";
+    private static final String ACTION_HMS_REGISTRATION = "com.huawei.android.push.intent.REGISTRATION";
     private static final String ACTION_INTERNAL_HB = "com.mario.myuienhance.fcm.INTERNAL_HEARTBEAT";
 
     private static final int FLAG_EXCLUDE_STOPPED = 0x00000010;
@@ -57,13 +64,17 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     private static volatile boolean sReady = false;
     private static volatile boolean sCnGmsStripped = false;
     private static volatile int sGmsUid = -1;
+    private static volatile int sHmsCoreUid = -1;
+    private static volatile int sHmsPushUid = -1;
     private static volatile int sDeviceGuardUid = -1;
 
     private static volatile int sWakeCount = 0;
     private static volatile int sDgBlockCount = 0;
+    private static volatile int sHmsBypassCount = 0;
     private static volatile int sHeartbeatCount = 0;
     private static volatile String sLastWakeInfo = "尚无记录";
     private static volatile String sLastDgBlockInfo = "尚无记录";
+    private static volatile String sLastHmsBypassInfo = "尚无记录";
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -74,13 +85,15 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
         Log.i(TAG, "Loading into system_server: fcm=" + sConfig.fcmEnabled
                 + " removeCnGms=" + sConfig.removeCnGms
                 + " blockDG=" + sConfig.blockDeviceGuardKill
+                + " hmsBypass=" + sConfig.hmsSelfStartBypass
                 + " hb=" + sConfig.heartbeatEnabled + "(" + sConfig.heartbeatIntervalSec + "s)"
                 + " allow=" + sConfig.fcmAllowList.size());
-        XposedBridge.log(TAG + ": hooking android (system_server) — PlanB CN-GMS + FCM + Anti-DeviceGuard");
+        XposedBridge.log(TAG + ": hooking android (system_server) — PlanB CN-GMS + FCM + HMS + Anti-DeviceGuard");
 
         hookRemoveCnGms(lpparam.classLoader);
         hookFcmBroadcastDelivery(lpparam.classLoader);
         hookDeviceGuardForceStop(lpparam.classLoader);
+        hookMotoHmsSelfStart(lpparam.classLoader);
         hookAmsSystemReady(lpparam.classLoader);
     }
 
@@ -222,7 +235,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     }
 
     private static void handleBroadcastIntercept(Object[] args) {
-        if (!sConfig.fcmEnabled || args == null || args.length < 15) return;
+        if ((!sConfig.fcmEnabled && !sConfig.hmsSelfStartBypass) || args == null || args.length < 15) return;
         try {
             Intent intent = null;
             if (args[3] instanceof Intent) {
@@ -238,64 +251,90 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
             if (intent == null) return;
 
             String action = intent.getAction();
-            if (!ACTION_C2DM_RECEIVE.equals(action) && !ACTION_FIREBASE_MSG.equals(action)) {
+            boolean isFcmAction = ACTION_C2DM_RECEIVE.equals(action) || ACTION_FIREBASE_MSG.equals(action);
+            boolean isHmsAction = ACTION_HMS_RECEIVE.equals(action)
+                    || ACTION_HMS_PUSH.equals(action)
+                    || ACTION_HMS_PUSH_DELAY.equals(action)
+                    || ACTION_HMS_REGISTRATION.equals(action);
+            if (!isFcmAction && !isHmsAction) {
                 return;
             }
 
-            // Confirm broadcast originates from GMS (callerPackage or callingUid)
             String callerPkg = (args[1] instanceof String) ? (String) args[1] : null;
-            boolean fromGms = GMS_PKG.equals(callerPkg);
-            if (!fromGms && args.length > 18 && args[18] instanceof Integer) {
-                int cUid = (Integer) args[18];
-                int gmsUid = getGmsUid();
-                if (gmsUid > 0 && (cUid == gmsUid || (cUid % 100000) == (gmsUid % 100000))) {
-                    fromGms = true;
-                }
-            }
-            if (!fromGms) return;
+            int callingUid = (args.length > 18 && args[18] instanceof Integer) ? (Integer) args[18] : -1;
 
             String targetPkg = intent.getPackage();
             if (targetPkg == null || targetPkg.isEmpty()) {
                 ComponentName cn = intent.getComponent();
                 if (cn != null) targetPkg = cn.getPackageName();
             }
-            if (targetPkg == null || !sConfig.isFcmAllowed(targetPkg)) return;
+            if (targetPkg == null || targetPkg.isEmpty()) return;
 
-            // 1. Force include stopped packages & foreground priority
-            int flags = intent.getFlags();
-            flags &= ~FLAG_EXCLUDE_STOPPED;
-            flags |= FLAG_INCLUDE_STOPPED;
-            flags |= FLAG_RECEIVER_FOREGROUND;
-            intent.setFlags(flags);
-
-            // 2. Lift Doze deferral & grant 15s temporary Doze/FGS allowlist via BroadcastOptions (arg 14)
-            try {
-                Object bOpts = args[14];
-                Class<?> boClass = Class.forName("android.app.BroadcastOptions");
-                if (bOpts == null) {
-                    bOpts = XposedHelpers.callStaticMethod(boClass, "makeBasic");
-                    args[14] = bOpts;
+            if (isFcmAction) {
+                if (!sConfig.fcmEnabled) return;
+                boolean fromGms = GMS_PKG.equals(callerPkg);
+                if (!fromGms && callingUid > 0) {
+                    int gmsUid = getGmsUid();
+                    if (gmsUid > 0 && (callingUid == gmsUid || (callingUid % 100000) == (gmsUid % 100000))) {
+                        fromGms = true;
+                    }
                 }
-                if (bOpts != null && boClass.isInstance(bOpts)) {
-                    try {
-                        XposedHelpers.callMethod(bOpts, "setDeferralPolicy", DEFERRAL_POLICY_NONE);
-                    } catch (Throwable ignored) {}
-                    try {
-                        long curDur = (Long) XposedHelpers.callMethod(bOpts, "getTemporaryAppAllowlistDuration");
-                        if (curDur < 15000L) {
-                            XposedHelpers.callMethod(bOpts, "setTemporaryAppAllowlist",
-                                    15000L, TEMP_ALLOWLIST_FGS_ALLOWED, REASON_PUSH_MESSAGING, "myui-fcm");
-                        }
-                    } catch (Throwable ignored) {}
-                }
-            } catch (Throwable ignored) {}
+                if (!fromGms || !sConfig.isFcmAllowed(targetPkg)) return;
 
-            sWakeCount++;
-            sLastWakeInfo = nowTimeStr() + " 唤醒 " + targetPkg;
-            Log.i(TAG, "FCM wake boosted -> " + targetPkg + " (action=" + action + ", total=" + sWakeCount + ")");
+                boostPushBroadcast(intent, args, "myui-fcm");
+                sWakeCount++;
+                sLastWakeInfo = nowTimeStr() + " 唤醒 " + targetPkg;
+                Log.i(TAG, "FCM wake boosted -> " + targetPkg + " (action=" + action + ", total=" + sWakeCount + ")");
+            } else {
+                if (!sConfig.hmsSelfStartBypass) return;
+                boolean fromHms = HMS_CORE_PKG.equals(callerPkg);
+                if (!fromHms && callingUid > 0) {
+                    int hmsUid = sHmsCoreUid;
+                    if (hmsUid > 0 && (callingUid == hmsUid || (callingUid % 100000) == (hmsUid % 100000))) {
+                        fromHms = true;
+                    }
+                }
+                if (!fromHms) return;
+
+                boostPushBroadcast(intent, args, "myui-hms");
+                sHmsBypassCount++;
+                sLastHmsBypassInfo = nowTimeStr() + " 唤醒 " + targetPkg;
+                Log.i(TAG, "HMS push wake boosted -> " + targetPkg + " (action=" + action + ", total=" + sHmsBypassCount + ")");
+            }
         } catch (Throwable t) {
             Log.w(TAG, "handleBroadcastIntercept error: " + t.getMessage());
         }
+    }
+
+    private static void boostPushBroadcast(Intent intent, Object[] args, String reasonTag) {
+        // 1. Force include stopped packages & foreground priority
+        int flags = intent.getFlags();
+        flags &= ~FLAG_EXCLUDE_STOPPED;
+        flags |= FLAG_INCLUDE_STOPPED;
+        flags |= FLAG_RECEIVER_FOREGROUND;
+        intent.setFlags(flags);
+
+        // 2. Lift Doze deferral & grant 15s temporary Doze/FGS allowlist via BroadcastOptions (arg 14)
+        try {
+            Object bOpts = args[14];
+            Class<?> boClass = Class.forName("android.app.BroadcastOptions");
+            if (bOpts == null) {
+                bOpts = XposedHelpers.callStaticMethod(boClass, "makeBasic");
+                args[14] = bOpts;
+            }
+            if (bOpts != null && boClass.isInstance(bOpts)) {
+                try {
+                    XposedHelpers.callMethod(bOpts, "setDeferralPolicy", DEFERRAL_POLICY_NONE);
+                } catch (Throwable ignored) {}
+                try {
+                    long curDur = (Long) XposedHelpers.callMethod(bOpts, "getTemporaryAppAllowlistDuration");
+                    if (curDur < 15000L) {
+                        XposedHelpers.callMethod(bOpts, "setTemporaryAppAllowlist",
+                                15000L, TEMP_ALLOWLIST_FGS_ALLOWED, REASON_PUSH_MESSAGING, reasonTag);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
     }
 
     // ==================== 3. 防摩托安全中心 (DeviceGuard) 强杀保护 ====================
@@ -340,6 +379,65 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
         }
     }
 
+    // ==================== 3.5 放行华为 HMS 推送免受 Moto 自启动拦截 ====================
+    private void hookMotoHmsSelfStart(ClassLoader cl) {
+        try {
+            Class<?> mbcsImpl = XposedHelpers.findClass(
+                    "com.motorola.server.batterycare.MotoBatteryCareService$MotoBatteryCareServiceInternalImpl", cl);
+            XposedBridge.hookAllMethods(mbcsImpl, "isSelfStartAllowed", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!sConfig.hmsSelfStartBypass) return;
+                    Object[] args = param.args;
+                    if (args == null || args.length < 4) return;
+
+                    String[] callingPkgs = (args[1] instanceof String[]) ? (String[]) args[1] : null;
+                    String targetPkg = (args[3] instanceof String) ? (String) args[3] : null;
+
+                    boolean hmsCaller = isHmsPackageArray(callingPkgs);
+                    if (!hmsCaller && (callingPkgs == null || callingPkgs.length == 0) && args[0] instanceof Integer) {
+                        hmsCaller = isHmsCachedUid((Integer) args[0]);
+                    }
+                    boolean hmsTarget = isHmsPackage(targetPkg);
+                    if (!hmsCaller && !hmsTarget) return;
+
+                    sHmsBypassCount++;
+                    String descTarget = (targetPkg != null && !targetPkg.isEmpty()) ? targetPkg : "HMS";
+                    sLastHmsBypassInfo = nowTimeStr() + " 放行 " + descTarget;
+                    if (sHmsBypassCount <= 8 || (sHmsBypassCount % 50) == 0) {
+                        Log.i(TAG, "Moto filterSelfStart bypassed for HMS (caller=" + hmsCaller
+                                + ", target=" + descTarget + ", total=" + sHmsBypassCount + ")");
+                    }
+                    param.setResult(Boolean.TRUE);
+                }
+            });
+            Log.i(TAG, "Hooked MotoBatteryCareServiceInternalImpl.isSelfStartAllowed for HMS Push bypass");
+        } catch (Throwable t) {
+            Log.w(TAG, "hookMotoHmsSelfStart unavailable (non-MYUI ROM?): " + t.getMessage());
+        }
+    }
+
+    private static boolean isHmsPackage(String pkg) {
+        return HMS_CORE_PKG.equals(pkg) || HMS_PUSH_PKG.equals(pkg);
+    }
+
+    private static boolean isHmsPackageArray(String[] pkgs) {
+        if (pkgs == null) return false;
+        for (String p : pkgs) {
+            if (isHmsPackage(p)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHmsCachedUid(int uid) {
+        if (uid <= 0) return false;
+        int appId = uid % 100000;
+        int coreUid = sHmsCoreUid;
+        if (coreUid > 0 && (uid == coreUid || appId == (coreUid % 100000))) return true;
+        int pushUid = sHmsPushUid;
+        return pushUid > 0 && (uid == pushUid || appId == (pushUid % 100000));
+    }
+
     // ==================== 4. AMS systemReady -> IPC 接收器 & 心跳定时保活 ====================
     private void hookAmsSystemReady(ClassLoader cl) {
         try {
@@ -371,6 +469,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
 
         // Persist default file if missing so next cold boot has clean config
         sConfig.saveSystemFile();
+        refreshCachedUids();
 
         BroadcastReceiver rx = new BroadcastReceiver() {
             @Override
@@ -378,8 +477,10 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
                 if (intent == null || intent.getAction() == null) return;
                 String act = intent.getAction();
                 if (FcmConfig.ACTION_PING.equals(act)) {
+                    refreshCachedUids();
                     sendPong(ctx);
                 } else if (FcmConfig.ACTION_CONFIG.equals(act)) {
+                    refreshCachedUids();
                     String json = intent.getStringExtra(FcmConfig.KEY_JSON);
                     if (json != null && !json.isEmpty()) {
                         sConfig = FcmConfig.fromJson(json);
@@ -388,6 +489,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
                         Log.i(TAG, "Updated FCM config: fcm=" + sConfig.fcmEnabled
                                 + " cnGms=" + sConfig.removeCnGms
                                 + " dg=" + sConfig.blockDeviceGuardKill
+                                + " hmsBypass=" + sConfig.hmsSelfStartBypass
                                 + " hb=" + sConfig.heartbeatEnabled + "(" + sConfig.heartbeatIntervalSec + "s)"
                                 + " allow=" + sConfig.fcmAllowList.size());
                     }
@@ -480,11 +582,25 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
             pong.putExtra("cnGmsStripped", sCnGmsStripped);
             pong.putExtra("wakeCount", sWakeCount);
             pong.putExtra("dgBlockCount", sDgBlockCount);
+            pong.putExtra("hmsBypassCount", sHmsBypassCount);
             pong.putExtra("heartbeatCount", sHeartbeatCount);
             pong.putExtra("lastWakeInfo", sLastWakeInfo);
             pong.putExtra("lastDgBlockInfo", sLastDgBlockInfo);
+            pong.putExtra("lastHmsBypassInfo", sLastHmsBypassInfo);
             ctx.sendBroadcast(pong);
         } catch (Throwable ignored) {}
+    }
+
+    private static void refreshCachedUids() {
+        int u;
+        u = resolvePackageUid(GMS_PKG);
+        if (u > 0) sGmsUid = u;
+        u = resolvePackageUid(HMS_CORE_PKG);
+        if (u > 0) sHmsCoreUid = u;
+        u = resolvePackageUid(HMS_PUSH_PKG);
+        if (u > 0) sHmsPushUid = u;
+        u = resolvePackageUid(DEVICE_GUARD_PKG);
+        if (u > 0) sDeviceGuardUid = u;
     }
 
     private static int getGmsUid() {
