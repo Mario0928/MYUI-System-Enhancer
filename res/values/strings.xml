@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">myui系统增强</string>
-    <string name="xposed_description">MYUI / 摩托罗拉六合一系统增强模块（作者：Mario）：SystemUI 灵动岛 + 锁屏 PIN 自动确认解锁 + 原生实况相机 + 摩托行程同步 + Moto 笔记增强与 2×2 待办小组件 + FCM/HMS 推送增强与防安全中心强杀</string>
+    <string name="xposed_description">MYUI / 摩托罗拉八合一系统增强模块（作者：Mario）：灵动岛 + 锁屏 PIN 自动解锁 + 实况相机 + 摩托行程同步 + Moto 笔记增强/开机自动唤醒/2×2 待办小组件 + FCM/HMS 推送增强 + 三指下拉截屏与去除截屏限制 + 系统级微信通话双向录音</string>
     <string name="widget_todo_label">Moto 待办事项</string>
     <string name="widget_todo_desc">2×2 Moto 笔记待办清单桌面小组件，支持实时同步、直接勾选与快速新建</string>
 </resources>

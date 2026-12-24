@@ -1,5 +1,6 @@
 package com.mario.myuienhance;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
@@ -21,6 +22,7 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,6 +30,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -51,6 +54,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.mario.myuienhance.callrec.CallRecConfig;
+import com.mario.myuienhance.callrec.RecordingStore;
+import com.mario.myuienhance.callrec.ShareFileProvider;
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
 import com.mario.myuienhance.fcm.FcmConfig;
 import com.mario.myuienhance.island.IslandConfig;
@@ -58,10 +64,15 @@ import com.mario.myuienhance.notes.MntcCodec;
 import com.mario.myuienhance.notes.NotesConfig;
 import com.mario.myuienhance.notes.TodoCache;
 import com.mario.myuienhance.notes.TodoWidgetProvider;
+import com.mario.myuienhance.screenshot.SwipeConfig;
+import com.mario.myuienhance.screenshot.SystemEnhanceConfig;
 import com.mario.myuienhance.systemui.PinUnlockHook;
 import com.xiaodi.tripsync.TripModel;
 
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -78,12 +89,16 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.4.3";
+    private static final String VERSION = "1.5.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
+    private static final int TAB_COUNT = 8;
 
     private IslandConfig islandConfig;
     private NotesConfig notesConfig;
     private FcmConfig fcmConfig;
+    private SwipeConfig swipeConfig;
+    private SystemEnhanceConfig sysEnhanceConfig;
+    private CallRecConfig callRecConfig;
     private SharedPreferences camPrefs;
     private SharedPreferences pinPrefs;
 
@@ -93,10 +108,21 @@ public class MainActivity extends Activity {
     private boolean pinHookActive = false;
     private boolean notesHookActive = false;
     private boolean fcmHookActive = false;
+    private boolean swipeHookActive = false;
+    private boolean swipeMonitorReady = false;
+    private boolean swipeNativeEnabled = true;
+    private int swipeCount = 0;
+    private int swipeBlockedHoldCount = 0;
+    private String swipeLastTriggerInfo = "尚无记录";
+    private boolean sysEnhanceHookActive = false;
+    private int secureBypassCount = 0;
+    private int notesWakeCount = 0;
+    private String lastNotesWakeInfo = "等待系统框架回报";
+    private boolean autoWakeTriedThisSession = false;
 
-    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记, 5=FCM
-    private final TextView[] tabBtns = new TextView[6];
-    private final View[] tabPages = new View[6];
+    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记, 5=推送, 6=截屏, 7=录音
+    private final TextView[] tabBtns = new TextView[TAB_COUNT];
+    private final View[] tabPages = new View[TAB_COUNT];
     private TextView checkUpdateBtn;
     private boolean checkingUpdate = false;
     private UpdateChecker.ReleaseInfo cachedReleaseInfo;
@@ -149,6 +175,60 @@ public class MainActivity extends Activity {
     private String fcmLastDgBlockInfo = "尚无记录";
     private String fcmLastHmsBypassInfo = "尚无记录";
 
+    // Screenshot + FLAG_SECURE tab refs
+    private LinearLayout screenshotStatusCard;
+    private TextView screenshotStatusTitle;
+    private TextView screenshotStatusSub;
+    private TextView screenshotMetricsTv;
+
+    // WeChat Call Recorder tab refs
+    private LinearLayout callRecStatusCard;
+    private TextView callRecStatusTitle;
+    private TextView callRecStatusSub;
+    private TextView callRecTelemetryTv;
+    private TextView callRecManualBtn;
+    private LinearLayout callRecPlayerCard;
+    private TextView callRecPlayerTitle;
+    private TextView callRecPlayerTime;
+    private TextView callRecPlayerPlayPauseBtn;
+    private SeekBar callRecPlayerSeek;
+    private TextView callRecListCountTv;
+    private LinearLayout callRecListContainer;
+    private TextView btnRecFmtM4a, btnRecFmtWav;
+    private TextView btnRecChMono, btnRecChStereo;
+    private TextView btnRecSrcAuto, btnRecSrcVr, btnRecSrcMic, btnRecSrcRaw;
+    private boolean callRecHookActive = false;
+    private boolean callRecLiveRecording = false;
+    private MediaPlayer callRecMediaPlayer;
+    private String callRecPlayingFile;
+    private boolean callRecUserSeeking = false;
+    private final Runnable callRecPollTicker = new Runnable() {
+        @Override public void run() {
+            if (callRecLiveRecording) {
+                sendCallRecCmd(CallRecConfig.CMD_PING, false);
+                handler.postDelayed(this, 1000L);
+            }
+        }
+    };
+    private final Runnable callRecPlayerTicker = new Runnable() {
+        @Override public void run() {
+            if (callRecMediaPlayer != null) {
+                try {
+                    if (callRecMediaPlayer.isPlaying()) {
+                        int pos = callRecMediaPlayer.getCurrentPosition();
+                        int dur = Math.max(1, callRecMediaPlayer.getDuration());
+                        if (!callRecUserSeeking) {
+                            callRecPlayerSeek.setMax(dur);
+                            callRecPlayerSeek.setProgress(pos);
+                        }
+                        callRecPlayerTime.setText(formatMs(pos) + " / " + formatMs(dur));
+                        handler.postDelayed(this, 250L);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+    };
+
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -160,6 +240,9 @@ public class MainActivity extends Activity {
         islandConfig = IslandConfig.load(this);
         notesConfig = NotesConfig.load(this);
         fcmConfig = FcmConfig.loadApp(this);
+        swipeConfig = SwipeConfig.load(this);
+        sysEnhanceConfig = SystemEnhanceConfig.loadApp(this);
+        callRecConfig = CallRecConfig.fromPrefs(this);
         camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
         pinPrefs = getSharedPreferences(PinUnlockHook.PREFS_NAME, MODE_PRIVATE);
         pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
@@ -224,34 +307,45 @@ public class MainActivity extends Activity {
         titleRow.addView(checkUpdateBtn);
         header.addView(titleRow);
 
-        // Segmented 6-tab bar
-        LinearLayout tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        // 2x4 Segmented 8-tab bar (all modules visible at a glance, comfortable tap targets)
+        LinearLayout tabWrap = new LinearLayout(this);
+        tabWrap.setOrientation(LinearLayout.VERTICAL);
+        tabWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
         GradientDrawable tbBg = new GradientDrawable();
         tbBg.setCornerRadius(dp(14));
         tbBg.setColor(0x18808080);
-        tabBar.setBackground(tbBg);
+        tabWrap.setBackground(tbBg);
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.topMargin = dp(12);
+        tbLp.topMargin = dp(10);
 
-        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "推送" };
-        for (int i = 0; i < 6; i++) {
-            final int idx = i;
-            TextView tv = new TextView(this);
-            tv.setText(names[i]);
-            tv.setTextSize(12f);
-            tv.setSingleLine(true);
-            tv.setTypeface(Typeface.DEFAULT_BOLD);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(2), dp(9), dp(2), dp(9));
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { selectTab(idx); }
-            });
-            tabBtns[i] = tv;
-            tabBar.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "推送", "截屏", "录音" };
+        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            if (rowIdx > 0) {
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = dp(3);
+                tabWrap.addView(row, rlp);
+            } else {
+                tabWrap.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            for (int col = 0; col < 4; col++) {
+                final int idx = rowIdx * 4 + col;
+                TextView tv = new TextView(this);
+                tv.setText(names[idx]);
+                tv.setTextSize(12.2f);
+                tv.setSingleLine(true);
+                tv.setTypeface(Typeface.DEFAULT_BOLD);
+                tv.setGravity(Gravity.CENTER);
+                tv.setPadding(dp(2), dp(8), dp(2), dp(8));
+                tv.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { selectTab(idx); }
+                });
+                tabBtns[idx] = tv;
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
         }
-        header.addView(tabBar, tbLp);
+        header.addView(tabWrap, tbLp);
         outer.addView(header);
 
         // Content container
@@ -262,6 +356,8 @@ public class MainActivity extends Activity {
         tabPages[3] = buildTripSyncTab();
         tabPages[4] = buildNotesTab();
         tabPages[5] = buildFcmTab();
+        tabPages[6] = buildScreenshotTab();
+        tabPages[7] = buildCallRecTab();
         for (View p : tabPages) {
             contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -270,9 +366,21 @@ public class MainActivity extends Activity {
         setContentView(outer);
         outer.requestApplyInsets();
         applySystemBarAppearance();
-        selectTab(0);
+        int initTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
+        if (initTab < 0 || initTab >= TAB_COUNT) initTab = 0;
+        selectTab(initTab);
         registerPongReceiver();
         triggerUpdateCheck(true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra("open_tab")) {
+            int t = intent.getIntExtra("open_tab", 0);
+            if (t >= 0 && t < TAB_COUNT) selectTab(t);
+        }
     }
 
     private void triggerUpdateCheck(final boolean silent) {
@@ -393,7 +501,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int idx) {
         activeTab = idx;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             boolean sel = (i == idx);
             tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
             GradientDrawable bg = new GradientDrawable();
@@ -406,12 +514,22 @@ public class MainActivity extends Activity {
         if (idx == 1) pingPinHook();
         if (idx == 3) checkTripDaemonAsync();
         if (idx == 4) {
+            pingSysEnhanceHook();
             pingNotesHook();
             refreshTodoPreview();
         }
         if (idx == 5) {
             pingFcmHook();
             refreshFcmListsSummary();
+        }
+        if (idx == 6) {
+            pingSwipeHook();
+            pingSysEnhanceHook();
+        }
+        if (idx == 7) {
+            ensureNotifPermission();
+            sendCallRecCmd(CallRecConfig.CMD_PING, false);
+            refreshCallRecList();
         }
     }
 
@@ -952,6 +1070,9 @@ public class MainActivity extends Activity {
         addSwitch(featCard, "隐藏笔记编辑页底部「绘图模式」工具按钮（重启笔记生效）", notesConfig.hideDrawTool, new OnToggle() {
             public void onToggle(boolean v) { notesConfig.hideDrawTool = v; pushNotesConfig(); }
         });
+        addSwitch(featCard, "开机解锁后自动静默唤醒 Moto 笔记（自动注入 Hook 与同步待办，不弹界面）", sysEnhanceConfig.autoWakeNotesOnBoot, new OnToggle() {
+            public void onToggle(boolean v) { sysEnhanceConfig.autoWakeNotesOnBoot = v; pushSysEnhanceConfig(); }
+        });
         root.addView(featCard);
 
         root.addView(makeSectionHeader("待办事项桌面小组件（2×2）"));
@@ -994,17 +1115,21 @@ public class MainActivity extends Activity {
         }));
         widgetCard.addView(btnRow, brLp);
 
-        Button openNotes = new Button(this);
-        openNotes.setText("打开 Moto 笔记查看效果");
-        openNotes.setAllCaps(false);
-        openNotes.setOnClickListener(new View.OnClickListener() {
+        LinearLayout wakeRow = new LinearLayout(this);
+        wakeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams wrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wrLp.topMargin = dp(8);
+        wakeRow.addView(makeActionBtn("静默唤醒注入 Hook", 0xFF7C3AED, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                requestSilentWakeNotes(true);
+            }
+        }));
+        wakeRow.addView(makeActionBtn("打开 Moto 笔记", 0xFF374151, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 TodoWidgetProvider.openChecklistInMotoNotes(MainActivity.this, "");
             }
-        });
-        LinearLayout.LayoutParams onLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        onLp.topMargin = dp(8);
-        widgetCard.addView(openNotes, onLp);
+        }));
+        widgetCard.addView(wakeRow, wrLp);
         root.addView(widgetCard);
 
         LinearLayout noteCard = makeCard(0x14808080);
@@ -1027,9 +1152,30 @@ public class MainActivity extends Activity {
         sendBroadcast(ping);
         handler.postDelayed(new Runnable() {
             @Override public void run() {
-                if (!notesHookActive) updateNotesStatusUi(false);
+                if (!notesHookActive) {
+                    updateNotesStatusUi(false);
+                    if (sysEnhanceHookActive && sysEnhanceConfig.autoWakeNotesOnBoot && !autoWakeTriedThisSession) {
+                        autoWakeTriedThisSession = true;
+                        requestSilentWakeNotes(false);
+                    }
+                }
             }
         }, 900L);
+    }
+
+    private void requestSilentWakeNotes(boolean showToast) {
+        Intent i = new Intent(SystemEnhanceConfig.ACTION_WAKE_NOTES);
+        i.setPackage("android");
+        sendBroadcast(i);
+        if (showToast) {
+            Toast.makeText(this, "已通知系统框架后台静默唤醒 Moto 笔记…", Toast.LENGTH_SHORT).show();
+        }
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                pingNotesHook();
+                pingSysEnhanceHook();
+            }
+        }, 1500L);
     }
 
     private void updateNotesStatusUi(boolean active) {
@@ -1038,12 +1184,14 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(16));
         bg.setColor(active ? 0xFF065F46 : 0xFF7F1D1D);
         notesStatusCard.setBackground(bg);
+        String wakeLine = "\n开机自动静默唤醒：" + (sysEnhanceConfig.autoWakeNotesOnBoot ? "已开启" : "已关闭")
+                + (sysEnhanceHookActive ? (" · 最近：" + lastNotesWakeInfo) : "");
         if (active) {
             notesStatusTitle.setText("Moto 笔记增强 Hook 运行中 ✓");
-            notesStatusSub.setText("空白笔记防复制空白、去绘图选项与 2×2 待办小组件实时同步均已就绪。");
+            notesStatusSub.setText("空白笔记防复制空白、去绘图选项与 2×2 待办小组件实时同步均已就绪。" + wakeLine);
         } else {
             notesStatusTitle.setText("等待 Moto 笔记进程连接");
-            notesStatusSub.setText("请确认 LSPosed「myui系统增强」作用域已勾选「Moto 笔记」，然后打开一次 Moto 笔记即可连通。");
+            notesStatusSub.setText("点击下方「静默唤醒注入 Hook」或打开一次 Moto 笔记即可连通（勾选系统框架后开机将自动静默唤醒）。" + wakeLine);
         }
     }
 
@@ -2238,6 +2386,768 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==================== TAB 6: 截屏增强（三指下拉 + 去除截屏限制） ====================
+    private View buildScreenshotTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        screenshotStatusCard = makeCard(0xFF1F2937);
+        screenshotStatusTitle = new TextView(this);
+        screenshotStatusTitle.setText("正在检测截屏增强状态...");
+        screenshotStatusTitle.setTextColor(0xFFFFFFFF);
+        screenshotStatusTitle.setTextSize(15.5f);
+        screenshotStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        screenshotStatusCard.addView(screenshotStatusTitle);
+
+        screenshotStatusSub = new TextView(this);
+        screenshotStatusSub.setText("三指下拉需在 LSPosed 勾选「Moto 操作 (com.motorola.actions)」，去除截屏限制复用「系统框架 (android)」。");
+        screenshotStatusSub.setTextColor(0xCCFFFFFF);
+        screenshotStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        screenshotStatusCard.addView(screenshotStatusSub, slp);
+
+        screenshotMetricsTv = new TextView(this);
+        screenshotMetricsTv.setTextColor(0xFFE2E8F0);
+        screenshotMetricsTv.setTextSize(11.8f);
+        screenshotMetricsTv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(8);
+        screenshotStatusCard.addView(screenshotMetricsTv, mlp);
+        root.addView(screenshotStatusCard);
+
+        root.addView(makeSectionHeader("去除截屏 / 录屏限制（FLAG_SECURE · 系统框架）"));
+        LinearLayout secCard = makeCard(0x14808080);
+        addSwitch(secCard, "开启去除截屏 / 录屏限制（自由开启或关闭，即时生效）", sysEnhanceConfig.disableSecureFlag, new OnToggle() {
+            public void onToggle(boolean v) { sysEnhanceConfig.disableSecureFlag = v; pushSysEnhanceConfig(); }
+        });
+        addSwitch(secCard, "屏蔽应用截屏监听回调（防止部分 App 弹出“检测到截屏”提示）", sysEnhanceConfig.blockCaptureNotify, new OnToggle() {
+            public void onToggle(boolean v) { sysEnhanceConfig.blockCaptureNotify = v; pushSysEnhanceConfig(); }
+        });
+        root.addView(secCard);
+
+        root.addView(makeSectionHeader("Moto 三指下拉截屏（com.motorola.actions）"));
+        LinearLayout swipeCard = makeCard(0x14808080);
+        addSwitch(swipeCard, "开启三指下拉截屏总开关（关闭则恢复系统原手势）", swipeConfig.enabled, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.enabled = v; pushSwipeConfig(); }
+        });
+        addSwitch(swipeCard, "屏蔽原生三指点触长按截屏与冲突弹窗", swipeConfig.disableOriginalHold, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.disableOriginalHold = v; pushSwipeConfig(); }
+        });
+        addSwitch(swipeCard, "触发时截断底层触摸（pilferPointers，防列表误滚动）", swipeConfig.pilferPointers, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.pilferPointers = v; pushSwipeConfig(); }
+        });
+        addSwitch(swipeCard, "触发截屏时轻震反馈", swipeConfig.vibrateOnTrigger, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.vibrateOnTrigger = v; pushSwipeConfig(); }
+        });
+        addSwitch(swipeCard, "遵循 Moto 系统三指截屏禁用应用列表", swipeConfig.respectBlockedApps, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.respectBlockedApps = v; pushSwipeConfig(); }
+        });
+        addSwitch(swipeCard, "普通通话中跳过三指截屏防误触", swipeConfig.skipDuringCall, new OnToggle() {
+            public void onToggle(boolean v) { swipeConfig.skipDuringCall = v; pushSwipeConfig(); }
+        });
+        addSlider(swipeCard, "三指下滑触发距离 (dp，推荐 65)", 35, 140, swipeConfig.swipeDistanceDp, new OnSlide() {
+            public void onSlide(int val) { swipeConfig.swipeDistanceDp = val; pushSwipeConfig(); }
+        });
+        addSlider(swipeCard, "三指落指同步容差 (ms，推荐 450)", 200, 800, swipeConfig.maxJoinMs, new OnSlide() {
+            public void onSlide(int val) { swipeConfig.maxJoinMs = val; pushSwipeConfig(); }
+        });
+
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arLp.topMargin = dp(10);
+        actRow.addView(makeActionBtn("测试原生截屏", 0xFF0F766E, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(SwipeConfig.ACTION_TEST_SCREENSHOT);
+                i.setPackage(SwipeConfig.TARGET_PKG);
+                sendBroadcast(i);
+                Toast.makeText(MainActivity.this, "已触发 Moto 原生截屏测试", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        actRow.addView(makeActionBtn("刷新状态", 0xFF2563EB, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pingSwipeHook();
+                pingSysEnhanceHook();
+            }
+        }));
+        swipeCard.addView(actRow, arLp);
+        root.addView(swipeCard);
+
+        LinearLayout tipCard = makeCard(0x14808080);
+        TextView tip = new TextView(this);
+        tip.setText("使用提示：\n1. 首次升级到 v1.5.0 后，请到 LSPosed → myui系统增强 作用域中补充勾选「Moto 操作 (com.motorola.actions)」，并停用/卸载此前单独安装的测试版模块以免重复生效；\n2. 去除截屏限制可解决银行、支付、隐私模式或视频软件截屏/录屏黑屏问题，不用时可随时关闭开关即时还原。");
+        tip.setTextSize(12.5f);
+        tip.setAlpha(0.85f);
+        tip.setLineSpacing(dp(3), 1f);
+        tipCard.addView(tip);
+        root.addView(tipCard);
+
+        return scroll;
+    }
+
+    private void pingSwipeHook() {
+        swipeHookActive = false;
+        Intent ping = new Intent(SwipeConfig.ACTION_PING);
+        ping.setPackage(SwipeConfig.TARGET_PKG);
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override public void run() { updateScreenshotStatusUi(); }
+        }, 900L);
+    }
+
+    private void pushSwipeConfig() {
+        swipeConfig.save(this);
+        sendBroadcast(swipeConfig.toConfigIntent());
+        updateScreenshotStatusUi();
+    }
+
+    private void pingSysEnhanceHook() {
+        sysEnhanceHookActive = false;
+        Intent ping = new Intent(SystemEnhanceConfig.ACTION_PING);
+        ping.setPackage("android");
+        sendBroadcast(ping);
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                updateScreenshotStatusUi();
+                updateNotesStatusUi(notesHookActive);
+            }
+        }, 900L);
+    }
+
+    private void pushSysEnhanceConfig() {
+        sysEnhanceConfig.saveApp(this);
+        sendBroadcast(sysEnhanceConfig.toConfigIntent());
+        updateScreenshotStatusUi();
+        updateNotesStatusUi(notesHookActive);
+    }
+
+    private void updateScreenshotStatusUi() {
+        if (screenshotStatusCard == null) return;
+        boolean bothOk = swipeHookActive && sysEnhanceHookActive;
+        boolean anyOk = swipeHookActive || sysEnhanceHookActive;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(bothOk ? 0xFF065F46 : (anyOk ? 0xFF92400E : 0xFF7F1D1D));
+        screenshotStatusCard.setBackground(bg);
+
+        if (bothOk) {
+            screenshotStatusTitle.setText("截屏增强已全部就绪 ✓");
+        } else if (anyOk) {
+            screenshotStatusTitle.setText("截屏增强部分生效");
+        } else {
+            screenshotStatusTitle.setText("等待截屏增强 Hook 生效");
+        }
+
+        String swipeStr = swipeHookActive
+                ? (swipeConfig.enabled
+                    ? (swipeMonitorReady ? "运行中 ✓（已接管输入通道）" : "已注入（等待开启系统三指截屏）")
+                    : "已关闭（总开关关闭）")
+                : "未激活（请勾选 Moto 操作）";
+        String secStr = sysEnhanceHookActive
+                ? (sysEnhanceConfig.disableSecureFlag ? "已解除限制 ✓" : "已关闭（恢复系统默认）")
+                : "未激活（请重启系统框架）";
+        screenshotStatusSub.setText("三指下拉截屏：" + swipeStr + "\n去除截屏限制：" + secStr);
+        screenshotMetricsTv.setText("本次开机三指下拉触发：" + swipeCount + " 次 · 拦截原长按：" + swipeBlockedHoldCount
+                + " 次 · 解除 FLAG_SECURE：" + secureBypassCount + " 次\n最近下拉：" + swipeLastTriggerInfo
+                + (swipeHookActive && !swipeNativeEnabled ? "\n提示：系统设置 → 手势 → 三指截屏当前未开启，请先打开。" : ""));
+    }
+
+    // ==================== TAB 7: 微信通话录音 ====================
+    private View buildCallRecTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        callRecStatusCard = makeCard(0xFF1F2937);
+        callRecStatusTitle = new TextView(this);
+        callRecStatusTitle.setText("正在检测系统级通话录音引擎...");
+        callRecStatusTitle.setTextColor(0xFFFFFFFF);
+        callRecStatusTitle.setTextSize(15.5f);
+        callRecStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        callRecStatusCard.addView(callRecStatusTitle);
+
+        callRecStatusSub = new TextView(this);
+        callRecStatusSub.setText("纯系统框架级双向录音（不 Hook 微信本体）；更新 v1.5.0 后重启一次手机即生效。");
+        callRecStatusSub.setTextColor(0xCCFFFFFF);
+        callRecStatusSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        callRecStatusCard.addView(callRecStatusSub, slp);
+
+        callRecTelemetryTv = new TextView(this);
+        callRecTelemetryTv.setText("最近记录：等待连接系统服务...");
+        callRecTelemetryTv.setTextColor(0xFFE2E8F0);
+        callRecTelemetryTv.setTextSize(11.8f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(6);
+        callRecStatusCard.addView(callRecTelemetryTv, tlp);
+
+        LinearLayout ctrlRow = new LinearLayout(this);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+        ctrlRow.addView(makeActionBtn("刷新状态", 0xFF374151, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sendCallRecCmd(CallRecConfig.CMD_PING, false);
+                refreshCallRecList();
+            }
+        }));
+        ctrlRow.addView(makeActionBtn("5秒自检", 0xFF0284C7, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!callRecHookActive) {
+                    Toast.makeText(MainActivity.this, "请先重启手机使系统框架 Hook 生效", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                sendCallRecCmd(CallRecConfig.CMD_SELF_TEST, true);
+                Toast.makeText(MainActivity.this, "已开始 5 秒系统音频自检，请说句话测试…", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        callRecManualBtn = (TextView) makeActionBtn("手动录音", 0xFF059669, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!callRecHookActive) {
+                    Toast.makeText(MainActivity.this, "请先重启手机使系统框架 Hook 生效", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (callRecLiveRecording) {
+                    sendCallRecCmd(CallRecConfig.CMD_MANUAL_STOP, false);
+                } else {
+                    sendCallRecCmd(CallRecConfig.CMD_MANUAL_START, true);
+                }
+            }
+        });
+        ctrlRow.addView(callRecManualBtn);
+        callRecStatusCard.addView(ctrlRow, clp);
+        root.addView(callRecStatusCard);
+
+        // Inline audio player card (hidden until playing)
+        callRecPlayerCard = makeCard(0xFF1E293B);
+        callRecPlayerCard.setVisibility(View.GONE);
+        LinearLayout pTop = new LinearLayout(this);
+        pTop.setOrientation(LinearLayout.HORIZONTAL);
+        pTop.setGravity(Gravity.CENTER_VERTICAL);
+        callRecPlayerTitle = new TextView(this);
+        callRecPlayerTitle.setTextColor(0xFFFFFFFF);
+        callRecPlayerTitle.setTextSize(13.5f);
+        callRecPlayerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        callRecPlayerTitle.setSingleLine(true);
+        callRecPlayerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        pTop.addView(callRecPlayerTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView closeP = new TextView(this);
+        closeP.setText("关闭");
+        closeP.setTextColor(0xFF94A3B8);
+        closeP.setTextSize(12.5f);
+        closeP.setPadding(dp(10), dp(4), dp(4), dp(4));
+        closeP.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stopCallRecPlayback(); }
+        });
+        pTop.addView(closeP);
+        callRecPlayerCard.addView(pTop);
+
+        LinearLayout pCtrl = new LinearLayout(this);
+        pCtrl.setOrientation(LinearLayout.HORIZONTAL);
+        pCtrl.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams pcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pcp.topMargin = dp(8);
+        callRecPlayerPlayPauseBtn = (TextView) makeActionBtn("暂停", 0xFF059669, new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleCallRecPlayPause(); }
+        });
+        pCtrl.addView(callRecPlayerPlayPauseBtn, new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        callRecPlayerSeek = new SeekBar(this);
+        callRecPlayerSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (fromUser && callRecMediaPlayer != null) {
+                    callRecPlayerTime.setText(formatMs(p) + " / " + formatMs(sb.getMax()));
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { callRecUserSeeking = true; }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                callRecUserSeeking = false;
+                if (callRecMediaPlayer != null) {
+                    try { callRecMediaPlayer.seekTo(sb.getProgress()); } catch (Throwable ignored) {}
+                }
+            }
+        });
+        LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        seekLp.leftMargin = dp(6);
+        seekLp.rightMargin = dp(6);
+        pCtrl.addView(callRecPlayerSeek, seekLp);
+        callRecPlayerTime = new TextView(this);
+        callRecPlayerTime.setText("00:00 / 00:00");
+        callRecPlayerTime.setTextColor(0xFFCBD5E1);
+        callRecPlayerTime.setTextSize(11f);
+        pCtrl.addView(callRecPlayerTime);
+        callRecPlayerCard.addView(pCtrl, pcp);
+        root.addView(callRecPlayerCard);
+
+        // Recordings list card
+        LinearLayout recHdr = new LinearLayout(this);
+        recHdr.setOrientation(LinearLayout.HORIZONTAL);
+        recHdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView recTitle = makeSectionHeader("通话录音记录");
+        recHdr.addView(recTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        callRecListCountTv = new TextView(this);
+        callRecListCountTv.setText("0 条");
+        callRecListCountTv.setTextSize(12f);
+        callRecListCountTv.setAlpha(0.7f);
+        recHdr.addView(callRecListCountTv);
+        root.addView(recHdr);
+
+        LinearLayout listCard = makeCard(0x14808080);
+        callRecListContainer = new LinearLayout(this);
+        callRecListContainer.setOrientation(LinearLayout.VERTICAL);
+        listCard.addView(callRecListContainer);
+        root.addView(listCard);
+
+        // Settings card
+        root.addView(makeSectionHeader("微信通话录音设置（修改即时生效）"));
+        LinearLayout cfgCard = makeCard(0x14808080);
+        addSwitch(cfgCard, "开启微信通话自动录音总开关", callRecConfig.enabled, new OnToggle() {
+            public void onToggle(boolean v) { callRecConfig.enabled = v; saveAndSyncCallRec(); }
+        });
+        addSwitch(cfgCard, "同时录制微信分身 (User 900)", callRecConfig.includeDualWeChat, new OnToggle() {
+            public void onToggle(boolean v) { callRecConfig.includeDualWeChat = v; saveAndSyncCallRec(); }
+        });
+        addSwitch(cfgCard, "扩展录制其他语音通话 (QQ / 钉钉 / 企业微信 / 飞书 / TG / WA)", callRecConfig.includeOtherVoip, new OnToggle() {
+            public void onToggle(boolean v) { callRecConfig.includeOtherVoip = v; saveAndSyncCallRec(); }
+        });
+
+        TextView fmtLbl = new TextView(this);
+        fmtLbl.setText("录音编码格式");
+        fmtLbl.setTextSize(13f);
+        fmtLbl.setPadding(0, dp(8), 0, dp(5));
+        cfgCard.addView(fmtLbl);
+        LinearLayout fmtRow = new LinearLayout(this);
+        fmtRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRecFmtM4a = makeRecChoiceBtn("M4A (AAC · 体积小)", new Runnable() {
+            @Override public void run() { callRecConfig.format = CallRecConfig.FMT_M4A; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        btnRecFmtWav = makeRecChoiceBtn("WAV (无损 PCM)", new Runnable() {
+            @Override public void run() { callRecConfig.format = CallRecConfig.FMT_WAV; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        fmtRow.addView(btnRecFmtM4a);
+        fmtRow.addView(btnRecFmtWav);
+        cfgCard.addView(fmtRow);
+
+        TextView chLbl = new TextView(this);
+        chLbl.setText("声道模式");
+        chLbl.setTextSize(13f);
+        chLbl.setPadding(0, dp(8), 0, dp(5));
+        cfgCard.addView(chLbl);
+        LinearLayout chRow = new LinearLayout(this);
+        chRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRecChMono = makeRecChoiceBtn("单声道混音（推荐）", new Runnable() {
+            @Override public void run() { callRecConfig.channelMode = CallRecConfig.CH_MONO; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        btnRecChStereo = makeRecChoiceBtn("双声道分离（左己/右对）", new Runnable() {
+            @Override public void run() { callRecConfig.channelMode = CallRecConfig.CH_STEREO; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        chRow.addView(btnRecChMono);
+        chRow.addView(btnRecChStereo);
+        cfgCard.addView(chRow);
+
+        TextView srcLbl = new TextView(this);
+        srcLbl.setText("己方麦克风采集源（均不干扰微信通话）");
+        srcLbl.setTextSize(13f);
+        srcLbl.setPadding(0, dp(8), 0, dp(5));
+        cfgCard.addView(srcLbl);
+        LinearLayout srcRow1 = new LinearLayout(this);
+        srcRow1.setOrientation(LinearLayout.HORIZONTAL);
+        btnRecSrcAuto = makeRecChoiceBtn("自动智能（推荐）", new Runnable() {
+            @Override public void run() { callRecConfig.txSourceMode = CallRecConfig.TX_SRC_AUTO; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        btnRecSrcVr = makeRecChoiceBtn("VOICE_RECOGNITION", new Runnable() {
+            @Override public void run() { callRecConfig.txSourceMode = CallRecConfig.TX_SRC_VOICE_RECOGNITION; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        srcRow1.addView(btnRecSrcAuto);
+        srcRow1.addView(btnRecSrcVr);
+        cfgCard.addView(srcRow1);
+
+        LinearLayout srcRow2 = new LinearLayout(this);
+        srcRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams sr2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sr2Lp.topMargin = dp(6);
+        btnRecSrcMic = makeRecChoiceBtn("标准 MIC", new Runnable() {
+            @Override public void run() { callRecConfig.txSourceMode = CallRecConfig.TX_SRC_MIC; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        btnRecSrcRaw = makeRecChoiceBtn("UNPROCESSED", new Runnable() {
+            @Override public void run() { callRecConfig.txSourceMode = CallRecConfig.TX_SRC_UNPROCESSED; refreshCallRecChoices(); saveAndSyncCallRec(); }
+        });
+        srcRow2.addView(btnRecSrcMic);
+        srcRow2.addView(btnRecSrcRaw);
+        cfgCard.addView(srcRow2, sr2Lp);
+
+        addSlider(cfgCard, "对方声音增益 (×0.1，12=1.2x)", 5, 30, Math.round(callRecConfig.rxGain * 10f), new OnSlide() {
+            public void onSlide(int val) { callRecConfig.rxGain = val / 10.0f; saveAndSyncCallRec(); }
+        });
+        addSlider(cfgCard, "己方声音增益 (×0.1，12=1.2x)", 5, 30, Math.round(callRecConfig.txGain * 10f), new OnSlide() {
+            public void onSlide(int val) { callRecConfig.txGain = val / 10.0f; saveAndSyncCallRec(); }
+        });
+        addSlider(cfgCard, "挂断防抖延迟 (秒，切换免提/蓝牙不断录)", 1, 6, callRecConfig.hangupDebounceMs / 1000, new OnSlide() {
+            public void onSlide(int val) { callRecConfig.hangupDebounceMs = val * 1000; saveAndSyncCallRec(); }
+        });
+        addSwitch(cfgCard, "同步导出至 /sdcard/Recordings/WeChatCalls/", callRecConfig.exportToMediaStore, new OnToggle() {
+            public void onToggle(boolean v) { callRecConfig.exportToMediaStore = v; saveAndSyncCallRec(); }
+        });
+        addSwitch(cfgCard, "显示录音状态与保存完成通知", callRecConfig.showNotification, new OnToggle() {
+            public void onToggle(boolean v) {
+                callRecConfig.showNotification = v;
+                if (v) ensureNotifPermission();
+                saveAndSyncCallRec();
+            }
+        });
+        root.addView(cfgCard);
+
+        refreshCallRecChoices();
+        refreshCallRecList();
+        return scroll;
+    }
+
+    private void ensureNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 202);
+            }
+        }
+    }
+
+    private TextView makeRecChoiceBtn(String label, final Runnable onClick) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(12f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(6), dp(9), dp(6), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(3);
+        lp.rightMargin = dp(3);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onClick.run(); }
+        });
+        return tv;
+    }
+
+    private void refreshCallRecChoices() {
+        styleRecChoice(btnRecFmtM4a, CallRecConfig.FMT_M4A.equals(callRecConfig.format));
+        styleRecChoice(btnRecFmtWav, CallRecConfig.FMT_WAV.equals(callRecConfig.format));
+        styleRecChoice(btnRecChMono, CallRecConfig.CH_MONO.equals(callRecConfig.channelMode));
+        styleRecChoice(btnRecChStereo, CallRecConfig.CH_STEREO.equals(callRecConfig.channelMode));
+        styleRecChoice(btnRecSrcAuto, callRecConfig.txSourceMode == CallRecConfig.TX_SRC_AUTO);
+        styleRecChoice(btnRecSrcVr, callRecConfig.txSourceMode == CallRecConfig.TX_SRC_VOICE_RECOGNITION);
+        styleRecChoice(btnRecSrcMic, callRecConfig.txSourceMode == CallRecConfig.TX_SRC_MIC);
+        styleRecChoice(btnRecSrcRaw, callRecConfig.txSourceMode == CallRecConfig.TX_SRC_UNPROCESSED);
+    }
+
+    private void styleRecChoice(TextView tv, boolean sel) {
+        if (tv == null) return;
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(10));
+        if (sel) {
+            d.setColor(0xFF0F766E);
+            tv.setTextColor(0xFFFFFFFF);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+        } else {
+            d.setColor(0x22808080);
+            tv.setTextColor(0xBB888888);
+            tv.setTypeface(Typeface.DEFAULT);
+        }
+        tv.setBackground(d);
+    }
+
+    private void saveAndSyncCallRec() {
+        callRecConfig.saveToPrefs(this);
+        sendCallRecCmd(CallRecConfig.CMD_RELOAD_CONFIG, true);
+    }
+
+    private void sendCallRecCmd(String cmd, boolean includeConfig) {
+        Intent i = new Intent(CallRecConfig.ACTION_CMD);
+        i.setPackage("android");
+        i.putExtra(CallRecConfig.EXTRA_CMD, cmd);
+        if (includeConfig) i.putExtra(CallRecConfig.EXTRA_CONFIG_JSON, callRecConfig.toJson());
+        sendBroadcast(i);
+    }
+
+    private void applyCallRecStatusJson(String json) {
+        if (json == null || json.isEmpty() || callRecStatusCard == null) return;
+        try {
+            JSONObject j = new JSONObject(json);
+            callRecHookActive = j.optBoolean("hookActive", false);
+            callRecLiveRecording = j.optBoolean("recording", false);
+            String activeLabel = j.optString("activeLabel", "");
+            String lastSummary = j.optString("lastSummary", "尚未录制");
+            String lastError = j.optString("lastError", "");
+            int totalCount = j.optInt("totalRecordedCount", 0);
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(16));
+            if (callRecLiveRecording) {
+                bg.setColor(0xFF991B1B);
+                long liveMs = j.optLong("liveDurationMs", 0L);
+                callRecStatusTitle.setText("● 正在录音 · " + activeLabel + " (" + formatMs(liveMs) + ")");
+                double rxDb = j.optDouble("liveRxPeakDb", -96.0);
+                double txDb = j.optDouble("liveTxPeakDb", -96.0);
+                boolean txSil = j.optBoolean("liveTxSilenced", false);
+                callRecStatusSub.setText(String.format(Locale.US,
+                        "对方(%s): %.0f dB · 己方(%s): %.0f dB%s",
+                        j.optString("liveRxStatus", ""), rxDb,
+                        j.optString("liveTxStatus", ""), txDb,
+                        txSil ? " [系统静音]" : ""));
+                callRecManualBtn.setText("停止录音");
+                GradientDrawable mb = new GradientDrawable();
+                mb.setCornerRadius(dp(12));
+                mb.setColor(0xFFDC2626);
+                callRecManualBtn.setBackground(mb);
+                handler.removeCallbacks(callRecPollTicker);
+                handler.postDelayed(callRecPollTicker, 1000L);
+            } else if (callRecHookActive) {
+                bg.setColor(callRecConfig.enabled ? 0xFF065F46 : 0xFF374151);
+                callRecStatusTitle.setText(callRecConfig.enabled
+                        ? "系统级微信通话录音已激活 ✓"
+                        : "系统级微信通话录音已关闭");
+                callRecStatusSub.setText(callRecConfig.enabled
+                        ? "自动监控微信主空间与分身通话中（本次开机已录制 " + totalCount + " 次）"
+                        : "总开关已关闭，开启下方开关后下次通话立即生效。");
+                callRecManualBtn.setText("手动录音");
+                GradientDrawable mb = new GradientDrawable();
+                mb.setCornerRadius(dp(12));
+                mb.setColor(0xFF059669);
+                callRecManualBtn.setBackground(mb);
+                handler.removeCallbacks(callRecPollTicker);
+            } else {
+                bg.setColor(0xFF7F1D1D);
+                callRecStatusTitle.setText("等待系统框架 (android) Hook 生效");
+                callRecStatusSub.setText("请确认 LSPosed 已勾选「系统框架 (android)」并重启手机一次。");
+            }
+            callRecStatusCard.setBackground(bg);
+
+            if (lastError != null && !lastError.isEmpty()) {
+                callRecTelemetryTv.setText("最近错误：" + lastError);
+            } else {
+                callRecTelemetryTv.setText("最近结果：" + lastSummary);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshCallRecList() {
+        if (callRecListContainer == null || callRecListCountTv == null) return;
+        List<RecordingStore.RecordItem> items = RecordingStore.listAll(this);
+        callRecListCountTv.setText(items.size() + " 条");
+        callRecListContainer.removeAllViews();
+
+        if (items.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无通话录音。接通微信语音/视频通话将自动双向录制并显示于此，也可点上方「5秒自检」快速验证。");
+            empty.setTextSize(12.5f);
+            empty.setAlpha(0.72f);
+            empty.setLineSpacing(dp(3), 1f);
+            callRecListContainer.addView(empty);
+            return;
+        }
+
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        for (int i = 0; i < items.size(); i++) {
+            final RecordingStore.RecordItem item = items.get(i);
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(0x22808080);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                dlp.topMargin = dp(6);
+                dlp.bottomMargin = dp(6);
+                callRecListContainer.addView(div, dlp);
+            }
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameTv = new TextView(this);
+            nameTv.setText(item.label != null && !item.label.isEmpty() ? item.label : item.fileName);
+            nameTv.setTextSize(14f);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView badge = new TextView(this);
+            String fmtTag = (item.format != null ? item.format.toUpperCase(Locale.US) : "M4A")
+                    + (CallRecConfig.CH_STEREO.equals(item.channelMode) ? " · 双声道" : "");
+            badge.setText(fmtTag);
+            badge.setTextSize(10.5f);
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setColor(0xFF0F766E);
+            bbg.setCornerRadius(dp(6));
+            badge.setBackground(bbg);
+            top.addView(badge);
+            row.addView(top);
+
+            String dateStr = item.startWallMs > 0 ? sdf.format(new Date(item.startWallMs)) : "";
+            String durStr = item.durationMs > 0 ? formatMs(item.durationMs) : "--:--";
+            String sizeStr = formatBytes(item.fileSize);
+            String trackInfo = (item.rxHasAudio && item.txHasAudio) ? "双向✓"
+                    : (item.rxHasAudio ? (item.txSilenced ? "仅对方(己方被静音)" : "仅对方")
+                    : (item.txHasAudio ? "仅己方" : "低音量"));
+            TextView metaTv = new TextView(this);
+            metaTv.setText(dateStr + " · " + durStr + " · " + sizeStr + " · " + trackInfo);
+            metaTv.setTextSize(11.5f);
+            metaTv.setAlpha(0.75f);
+            metaTv.setPadding(0, dp(3), 0, dp(6));
+            row.addView(metaTv);
+
+            LinearLayout acts = new LinearLayout(this);
+            acts.setOrientation(LinearLayout.HORIZONTAL);
+            boolean playing = item.fileName.equals(callRecPlayingFile);
+            acts.addView(makeActionBtn(playing ? "播放中" : "播放", 0xFF059669, new View.OnClickListener() {
+                @Override public void onClick(View v) { playCallRecItem(item); }
+            }));
+            acts.addView(makeActionBtn("分享", 0xFF2563EB, new View.OnClickListener() {
+                @Override public void onClick(View v) { shareCallRecItem(item); }
+            }));
+            acts.addView(makeActionBtn("备注", 0xFF4B5563, new View.OnClickListener() {
+                @Override public void onClick(View v) { showRenameCallRecDialog(item); }
+            }));
+            acts.addView(makeActionBtn("删除", 0xFFDC2626, new View.OnClickListener() {
+                @Override public void onClick(View v) { confirmDeleteCallRec(item); }
+            }));
+            row.addView(acts);
+            callRecListContainer.addView(row);
+        }
+    }
+
+    private void playCallRecItem(RecordingStore.RecordItem item) {
+        File f = RecordingStore.getFile(this, item.fileName);
+        if (f == null || !f.exists()) {
+            Toast.makeText(this, "录音文件不存在", Toast.LENGTH_SHORT).show();
+            refreshCallRecList();
+            return;
+        }
+        stopCallRecPlayback();
+        try {
+            callRecMediaPlayer = new MediaPlayer();
+            callRecMediaPlayer.setDataSource(f.getAbsolutePath());
+            callRecMediaPlayer.prepare();
+            callRecMediaPlayer.start();
+            callRecPlayingFile = item.fileName;
+
+            callRecPlayerTitle.setText(item.label != null ? item.label : item.fileName);
+            callRecPlayerSeek.setMax(Math.max(1, callRecMediaPlayer.getDuration()));
+            callRecPlayerSeek.setProgress(0);
+            callRecPlayerTime.setText("00:00 / " + formatMs(callRecMediaPlayer.getDuration()));
+            callRecPlayerPlayPauseBtn.setText("暂停");
+            callRecPlayerCard.setVisibility(View.VISIBLE);
+
+            callRecMediaPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer mp) {
+                    callRecPlayerPlayPauseBtn.setText("重播");
+                    callRecPlayerSeek.setProgress(callRecPlayerSeek.getMax());
+                }
+            });
+            handler.post(callRecPlayerTicker);
+            refreshCallRecList();
+        } catch (Throwable t) {
+            Toast.makeText(this, "播放失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+            stopCallRecPlayback();
+        }
+    }
+
+    private void toggleCallRecPlayPause() {
+        if (callRecMediaPlayer == null) return;
+        try {
+            if (callRecMediaPlayer.isPlaying()) {
+                callRecMediaPlayer.pause();
+                callRecPlayerPlayPauseBtn.setText("播放");
+                handler.removeCallbacks(callRecPlayerTicker);
+            } else {
+                callRecMediaPlayer.start();
+                callRecPlayerPlayPauseBtn.setText("暂停");
+                handler.post(callRecPlayerTicker);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopCallRecPlayback() {
+        handler.removeCallbacks(callRecPlayerTicker);
+        if (callRecMediaPlayer != null) {
+            try { callRecMediaPlayer.stop(); } catch (Throwable ignored) {}
+            try { callRecMediaPlayer.release(); } catch (Throwable ignored) {}
+            callRecMediaPlayer = null;
+        }
+        callRecPlayingFile = null;
+        if (callRecPlayerCard != null) callRecPlayerCard.setVisibility(View.GONE);
+    }
+
+    private void shareCallRecItem(RecordingStore.RecordItem item) {
+        try {
+            Uri uri = ShareFileProvider.uriForFile(item.fileName);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(CallRecConfig.FMT_WAV.equals(item.format) ? "audio/wav" : "audio/mp4");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, item.label);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "分享通话录音"));
+        } catch (Throwable t) {
+            Toast.makeText(this, "分享失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showRenameCallRecDialog(final RecordingStore.RecordItem item) {
+        final EditText et = new EditText(this);
+        et.setText(item.label != null ? item.label : "");
+        et.setHint("输入联系人姓名或备注");
+        et.setPadding(dp(18), dp(12), dp(18), dp(12));
+        new AlertDialog.Builder(this)
+                .setTitle("修改录音备注")
+                .setView(et)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String nv = et.getText().toString().trim();
+                        if (!nv.isEmpty()) {
+                            RecordingStore.rename(MainActivity.this, item.fileName, nv);
+                            refreshCallRecList();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmDeleteCallRec(final RecordingStore.RecordItem item) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除录音")
+                .setMessage("确认删除「" + item.label + "」？（仅删除应用内文件，不影响公共目录导出备份）")
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (item.fileName.equals(callRecPlayingFile)) stopCallRecPlayback();
+                        RecordingStore.delete(MainActivity.this, item.fileName);
+                        refreshCallRecList();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static String formatMs(long ms) {
+        long sec = Math.max(0L, ms / 1000L);
+        return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1024L * 1024L) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
     // ==================== Lifecycle & IPC ====================
     @Override
     protected void onResume() {
@@ -2246,14 +3156,25 @@ public class MainActivity extends Activity {
         pingPinHook();
         pingNotesHook();
         pingFcmHook();
+        pingSwipeHook();
+        pingSysEnhanceHook();
+        sendCallRecCmd(CallRecConfig.CMD_PING, false);
         refreshTodoPreview();
         refreshFcmListsSummary();
+        refreshCallRecList();
         if (activeTab == 3) checkTripDaemonAsync();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(callRecPollTicker);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopCallRecPlayback();
         if (pongReceiver != null) {
             try { unregisterReceiver(pongReceiver); } catch (Throwable ignored) {}
         }
@@ -2297,6 +3218,28 @@ public class MainActivity extends Activity {
                     if (ld != null) fcmLastDgBlockInfo = ld;
                     if (lh != null) fcmLastHmsBypassInfo = lh;
                     updateFcmStatusUi(true);
+                } else if (SwipeConfig.ACTION_PONG.equals(act)) {
+                    swipeHookActive = true;
+                    swipeMonitorReady = intent.getBooleanExtra("monitorReady", false);
+                    swipeNativeEnabled = intent.getBooleanExtra("nativeEnabled", true);
+                    swipeCount = intent.getIntExtra("swipeCount", 0);
+                    swipeBlockedHoldCount = intent.getIntExtra("blockedHoldCount", 0);
+                    String li = intent.getStringExtra("lastTriggerInfo");
+                    if (li != null) swipeLastTriggerInfo = li;
+                    updateScreenshotStatusUi();
+                } else if (SystemEnhanceConfig.ACTION_PONG.equals(act)) {
+                    sysEnhanceHookActive = intent.getBooleanExtra("hooksReady", true);
+                    secureBypassCount = intent.getIntExtra("secureBypassCount", 0);
+                    notesWakeCount = intent.getIntExtra("notesWakeCount", 0);
+                    String wn = intent.getStringExtra("lastNotesWakeInfo");
+                    if (wn != null) lastNotesWakeInfo = wn;
+                    updateScreenshotStatusUi();
+                    updateNotesStatusUi(notesHookActive);
+                } else if (CallRecConfig.ACTION_STATUS_REPLY.equals(act)) {
+                    applyCallRecStatusJson(intent.getStringExtra(CallRecConfig.EXTRA_STATUS_JSON));
+                } else if (CallRecConfig.ACTION_RECORDINGS_UPDATED.equals(act)) {
+                    refreshCallRecList();
+                    sendCallRecCmd(CallRecConfig.CMD_PING, false);
                 }
             }
         };
@@ -2306,6 +3249,10 @@ public class MainActivity extends Activity {
         f.addAction(NotesConfig.ACTION_PONG);
         f.addAction(NotesConfig.ACTION_TODOS_SNAPSHOT);
         f.addAction(FcmConfig.ACTION_PONG);
+        f.addAction(SwipeConfig.ACTION_PONG);
+        f.addAction(SystemEnhanceConfig.ACTION_PONG);
+        f.addAction(CallRecConfig.ACTION_STATUS_REPLY);
+        f.addAction(CallRecConfig.ACTION_RECORDINGS_UPDATED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pongReceiver, f);
     }

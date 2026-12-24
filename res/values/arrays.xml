@@ -3,6 +3,7 @@
     <string-array name="xposed_scope">
         <item>android</item>
         <item>com.android.systemui</item>
+        <item>com.motorola.actions</item>
         <item>com.motorola.camera5</item>
         <item>com.motorola.cn.smartservice</item>
         <item>com.motorola.stylus</item>
