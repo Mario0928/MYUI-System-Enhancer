@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.5.0`  
+> **当前版本**：`v1.5.1`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola moto g100 / XT2533-4（Android 16 / MYUI）
 
 ---
@@ -25,8 +25,9 @@
 ### 3. Moto 原生实况相机（动态照片）
 - 在 `com.motorola.camera5` 进程内动态解锁 `mcf_config_*` 中的 `best-shot-video`，为全焦段传感器启用原生 **ActivePhoto / Google MotionPhoto V1** 实况照片（`*_MP.jpg`），支持自定义快门前后录制时长（0.5s – 2.5s）。
 
-### 4. 摩托行程同步（AI 出行）
+### 4. 摩托行程同步（AI 出行）（v1.5.1 深度休眠省电优化）
 - 将 **铁路 12306「本人车票」** 与 **航旅纵横航班行程** 自动同步至联想 / 摩托罗拉「**AI 出行**（`com.motorola.cn.smartservice`）」，发车前 6 小时起约每 15 分钟自动复查检票口。
+- **息屏深度休眠省电优化（v1.5.1）**：Root 守护脚本 `root/tripsyncd.sh` 通过背光 sysfs（`/sys/class/backlight/panel0-backlight/brightness`，自动回退 `dumpsys power`）判断亮息屏，息屏后自动暂停轮询与 `app_process` 导出不干扰 CPU 深度休眠；亮屏轮询前先通过轻量 `pidof com.MobileTicket` 过滤，未运行 12306 时零 `dumpsys activity` 调用，显著降低系统唤醒与待机功耗。
 
 ### 5. Moto 笔记增强 & 开机自动静默唤醒 & 2×2 待办小组件（v1.5.0 增强）
 针对自带「Moto 笔记」（`com.motorola.stylus`）：
@@ -60,9 +61,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.5.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.5.1.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.5.0.apk
+adb install --user 0 -r myui系统增强-v1.5.1.apk
 ```
 > 若此前安装了独立测试版 **Moto三指下拉截屏** 或 **微信通话录音**，请在启用 `myui系统增强 v1.5.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
 
@@ -107,6 +108,14 @@ MYUI-System-Enhancer/
 ---
 
 ## 更新日志
+
+### v1.5.1
+- **行程同步守护进程深度休眠省电优化**（`root/tripsyncd.sh`）：
+  - 新增 `is_screen_on()`（直读背光 sysfs `/sys/class/backlight/panel0-backlight/brightness` 并兼容回退 `dumpsys power`），息屏后暂停全部轮询、`stat`、`dumpsys` 与 `app_process` 导出，避免阻止手机进入深度休眠。
+  - 新增 `is_12306_foreground()` 前置 `pidof com.MobileTicket` 快速检查，12306 未运行时跳过 `dumpsys activity activities`，消除每 4 秒无效唤醒 `system_server`。
+  - 增强 `daemon.pid` 单实例防护（增加 `old != $$` 判断防同 PID 误退），内层等待循环在息屏或切入 12306 时即时响应。
+- **系统框架广播规范化**（`FcmSystemHook`）：`sendGmsHeartbeat` 与 `sendPong` 改为 `sendBroadcastAsUser(..., UserHandle.SYSTEM/0)` + `Binder.clearCallingIdentity()`，消除 `system_server` 中的 `ContextImpl` 未指定用户告警日志。
+- **控制中心状态提示**：行程同步页守护进程状态栏自动识别并标注「息屏休眠省电版」；实测验证 `com.motorola.actions 08.78.10`（targetSdk 37）三指下拉截屏兼容正常。
 
 ### v1.5.0
 - 新增 **Moto 三指下拉截屏**（`com.motorola.actions`）并集成至控制中心「截屏」页，支持独立总开关、屏蔽原长按/冲突弹窗、`pilferPointers` 截断、震动反馈、触发距离与落指容差调节。

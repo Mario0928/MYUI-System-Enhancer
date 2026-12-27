@@ -8,10 +8,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.UserHandle;
 import android.util.Log;
 
 import java.text.SimpleDateFormat;
@@ -541,11 +543,11 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
         try {
             Intent hb1 = new Intent("com.google.android.intent.action.MCS_HEARTBEAT");
             hb1.setPackage(GMS_PKG);
-            ctx.sendBroadcast(hb1);
+            sendBroadcastUser0(ctx, hb1);
 
             Intent hb2 = new Intent("com.google.android.gcm.intent.SEND");
             hb2.setPackage(GMS_PKG);
-            ctx.sendBroadcast(hb2);
+            sendBroadcastUser0(ctx, hb2);
 
             sHeartbeatCount++;
             Log.i(TAG, "Sent GMS MCS_HEARTBEAT (#" + sHeartbeatCount + ")");
@@ -587,8 +589,23 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
             pong.putExtra("lastWakeInfo", sLastWakeInfo);
             pong.putExtra("lastDgBlockInfo", sLastDgBlockInfo);
             pong.putExtra("lastHmsBypassInfo", sLastHmsBypassInfo);
-            ctx.sendBroadcast(pong);
+            sendBroadcastUser0(ctx, pong);
         } catch (Throwable ignored) {}
+    }
+
+    private static void sendBroadcastUser0(Context ctx, Intent intent) {
+        if (ctx == null || intent == null) return;
+        long ident = Binder.clearCallingIdentity();
+        try {
+            UserHandle user0 = UserHandle.getUserHandleForUid(0);
+            try {
+                XposedHelpers.callMethod(ctx, "sendBroadcastAsUser", intent, user0);
+            } catch (Throwable t) {
+                ctx.sendBroadcast(intent);
+            }
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
     }
 
     private static void refreshCachedUids() {

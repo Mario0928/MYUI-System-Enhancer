@@ -89,7 +89,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.5.0";
+    private static final String VERSION = "1.5.1";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
     private static final int TAB_COUNT = 8;
 
@@ -972,18 +972,27 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 boolean running = false;
+                boolean powerOpt = false;
                 try {
-                    Process p = new ProcessBuilder("su", "-c", "pid=$(cat /data/adb/tripsync/daemon.pid 2>/dev/null); [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null && echo RUNNING").start();
+                    Process p = new ProcessBuilder("su", "-c",
+                            "pid=$(cat /data/adb/tripsync/daemon.pid 2>/dev/null); "
+                                    + "if [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; then "
+                                    + "grep -q 'is_screen_on' /data/adb/tripsync/tripsyncd.sh 2>/dev/null && echo RUNNING_OPT || echo RUNNING; "
+                                    + "fi").start();
                     BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
                     String line = r.readLine();
                     p.waitFor();
                     running = line != null && line.contains("RUNNING");
+                    powerOpt = line != null && line.contains("RUNNING_OPT");
                 } catch (Throwable ignored) {}
                 final boolean ok = running;
+                final boolean opt = powerOpt;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (tripDaemonBadge != null) {
-                            tripDaemonBadge.setText(ok ? "后台守护进程：运行中 ✓ (/data/adb/tripsync)" : "后台守护进程：未检测到或未授予本应用 Root");
+                            tripDaemonBadge.setText(ok
+                                    ? (opt ? "后台守护进程：运行中 ✓（息屏休眠省电版）" : "后台守护进程：运行中 ✓ (/data/adb/tripsync)")
+                                    : "后台守护进程：未检测到或未授予本应用 Root");
                         }
                     }
                 });
