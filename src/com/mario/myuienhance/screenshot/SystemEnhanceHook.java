@@ -19,11 +19,11 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.Locale;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - 系统框架增强 Hook (作用域: android)
@@ -34,7 +34,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 2. 开机解锁后自动静默唤醒 Moto 笔记 (com.motorola.stylus 主进程与 :UI 进程)
  *    —— 通过 ContentProvider 后台拉起，不弹前台界面，自动触发 LSPosed Hook 注入并同步 2×2 待办小组件
  */
-public final class SystemEnhanceHook implements IXposedHookLoadPackage {
+public final class SystemEnhanceHook implements PackageHook {
     private static final String TAG = "MYUI-SysEnhance";
 
     private static volatile SystemEnhanceConfig sConfig = new SystemEnhanceConfig();
@@ -52,7 +52,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
     private static volatile String sLastNotesWakeInfo = "等待解锁";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (lpparam == null || !"android".equals(lpparam.packageName)) return;
 
         sConfig = SystemEnhanceConfig.loadSystemFile();
@@ -65,7 +65,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
         hookSystemReadyAndContext(cl);
 
         sHooksReady = true;
-        XposedBridge.log(TAG + ": FLAG_SECURE bypass & Moto Notes boot-wake hooks ready (disableSecure="
+        HookBridge.log(TAG + ": FLAG_SECURE bypass & Moto Notes boot-wake hooks ready (disableSecure="
                 + sConfig.disableSecureFlag + ", autoWakeNotes=" + sConfig.autoWakeNotesOnBoot + ")");
     }
 
@@ -80,8 +80,8 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
     // ==================== 1. FLAG_SECURE / 截屏限制解除 ====================
     private void hookWindowManagerSecure(ClassLoader cl) {
         try {
-            Class<?> wsCls = XposedHelpers.findClass("com.android.server.wm.WindowState", cl);
-            XposedHelpers.findAndHookMethod(wsCls, "isSecureLocked", new XC_MethodHook() {
+            Class<?> wsCls = HookReflection.findClass("com.android.server.wm.WindowState", cl);
+            HookReflection.findAndHookMethod(wsCls, "isSecureLocked", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (sConfig.disableSecureFlag) {
@@ -96,9 +96,9 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
         }
 
         try {
-            Class<?> wmsCls = XposedHelpers.findClass("com.android.server.wm.WindowManagerService", cl);
+            Class<?> wmsCls = HookReflection.findClass("com.android.server.wm.WindowManagerService", cl);
 
-            XposedBridge.hookAllConstructors(wmsCls, new XC_MethodHook() {
+            HookBridge.hookAllConstructors(wmsCls, new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     sWmsInstance = param.thisObject;
@@ -106,7 +106,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedBridge.hookAllMethods(wmsCls, "getDisableSecureWindows", new XC_MethodHook() {
+            HookBridge.hookAllMethods(wmsCls, "getDisableSecureWindows", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     sWmsInstance = param.thisObject;
@@ -116,7 +116,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedBridge.hookAllMethods(wmsCls, "showToastIfBlockingScreenCapture", new XC_MethodHook() {
+            HookBridge.hookAllMethods(wmsCls, "showToastIfBlockingScreenCapture", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (sConfig.disableSecureFlag) {
@@ -125,7 +125,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedBridge.hookAllMethods(wmsCls, "notifyScreenshotListeners", new XC_MethodHook() {
+            HookBridge.hookAllMethods(wmsCls, "notifyScreenshotListeners", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (sConfig.disableSecureFlag && sConfig.blockCaptureNotify) {
@@ -142,10 +142,10 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
 
     private void hookSensitiveContent(ClassLoader cl) {
         try {
-            Class<?> scpCls = XposedHelpers.findClassIfExists(
+            Class<?> scpCls = HookReflection.findClassIfExists(
                     "com.android.server.wm.SensitiveContentPackages", cl);
             if (scpCls != null) {
-                XposedBridge.hookAllMethods(scpCls, "shouldBlockScreenCaptureForApp", new XC_MethodHook() {
+                HookBridge.hookAllMethods(scpCls, "shouldBlockScreenCaptureForApp", new HookCallback() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (sConfig.disableSecureFlag) {
@@ -162,10 +162,10 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
 
     private void hookScreenCaptureArgs(ClassLoader cl) {
         try {
-            Class<?> builderCls = XposedHelpers.findClassIfExists(
+            Class<?> builderCls = HookReflection.findClassIfExists(
                     "android.window.ScreenCapture$CaptureArgs$Builder", cl);
             if (builderCls != null) {
-                XposedBridge.hookAllMethods(builderCls, "setCaptureSecureLayers", new XC_MethodHook() {
+                HookBridge.hookAllMethods(builderCls, "setCaptureSecureLayers", new HookCallback() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (sConfig.disableSecureFlag && param.args != null && param.args.length > 0) {
@@ -173,12 +173,12 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
                         }
                     }
                 });
-                XposedBridge.hookAllMethods(builderCls, "build", new XC_MethodHook() {
+                HookBridge.hookAllMethods(builderCls, "build", new HookCallback() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (sConfig.disableSecureFlag && param.thisObject != null) {
                             try {
-                                XposedHelpers.setBooleanField(param.thisObject, "mCaptureSecureLayers", true);
+                                HookReflection.setBooleanField(param.thisObject, "mCaptureSecureLayers", true);
                             } catch (Throwable ignored) {}
                         }
                     }
@@ -193,8 +193,8 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
     // ==================== 2. 系统就绪 + IPC + 开机静默唤醒 Moto 笔记 ====================
     private void hookSystemReadyAndContext(ClassLoader cl) {
         try {
-            Class<?> amsCls = XposedHelpers.findClass("com.android.server.am.ActivityManagerService", cl);
-            XposedBridge.hookAllMethods(amsCls, "systemReady", new XC_MethodHook() {
+            Class<?> amsCls = HookReflection.findClass("com.android.server.am.ActivityManagerService", cl);
+            HookBridge.hookAllMethods(amsCls, "systemReady", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     captureContextFromObj(param.thisObject);
@@ -210,7 +210,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
         if (obj == null) return;
         if (sSystemContext == null) {
             try {
-                Object ctx = XposedHelpers.getObjectField(obj, "mContext");
+                Object ctx = HookReflection.getObjectField(obj, "mContext");
                 if (ctx instanceof Context) {
                     sSystemContext = (Context) ctx;
                 }
@@ -293,7 +293,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
         Object wms = sWmsInstance;
         if (wms == null) return;
         try {
-            XposedHelpers.callMethod(wms, "refreshScreenCaptureDisabled");
+            HookReflection.callMethod(wms, "refreshScreenCaptureDisabled");
         } catch (Throwable ignored) {}
     }
 
@@ -371,7 +371,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
             Intent req = new Intent(NotesConfig.ACTION_REQUEST_TODOS);
             req.setPackage(NotesConfig.TARGET_PKG);
             try {
-                XposedHelpers.callMethod(ctx, "sendBroadcastAsUser", req, user0);
+                HookReflection.callMethod(ctx, "sendBroadcastAsUser", req, user0);
             } catch (Throwable t) {
                 ctx.sendBroadcast(req);
             }
@@ -393,7 +393,7 @@ public final class SystemEnhanceHook implements IXposedHookLoadPackage {
             pong.putExtra("notesWakeCount", sNotesWakeCount);
             pong.putExtra("lastNotesWakeInfo", sLastNotesWakeInfo);
             try {
-                XposedHelpers.callMethod(ctx, "sendBroadcastAsUser", pong, UserHandle.getUserHandleForUid(0));
+                HookReflection.callMethod(ctx, "sendBroadcastAsUser", pong, UserHandle.getUserHandleForUid(0));
             } catch (Throwable t) {
                 ctx.sendBroadcast(pong);
             }

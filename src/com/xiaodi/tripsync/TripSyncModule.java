@@ -7,11 +7,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.BroadcastReceiver.PendingResult;
 import android.os.Build;
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * LSPosed entry. Scope: "AI出行" (com.motorola.cn.smartservice) only.
@@ -23,7 +23,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
  *   - not exported: only the app itself, root and the system can reach it (preferred path);
  *   - exported, but guarded by android.permission.DUMP: fallback for ROMs that skip the first.
  */
-public final class TripSyncModule implements IXposedHookLoadPackage {
+public final class TripSyncModule implements PackageHook {
 
     private static final String APPLICATION = "com.motorola.cn.smartservice.SmartServiceApplication";
     private static final int FLAG_RECEIVER_EXPORTED = 2;
@@ -35,29 +35,29 @@ public final class TripSyncModule implements IXposedHookLoadPackage {
     private static final Object LOCK = new Object();
 
     @Override
-    public void handleLoadPackage(final LoadPackageParam lpparam) throws Throwable {
+    public void install(final PackageContext lpparam) throws Throwable {
         if (!TripModel.AI_TRAVEL_PKG.equals(lpparam.packageName)) {
             return;
         }
-        XposedBridge.log(TripModel.TAG + ": v" + TripModel.VERSION + " loaded into "
+        HookBridge.log(TripModel.TAG + ": v" + TripModel.VERSION + " loaded into "
                 + lpparam.packageName + " (Android " + Build.VERSION.RELEASE + ")");
 
         // Every hook is guarded: a failed hook must never take AI出行 down.
         try {
-            XposedHelpers.findAndHookMethod(APPLICATION, lpparam.classLoader, "onCreate",
-                    new XC_MethodHook() {
+            HookReflection.findAndHookMethod(APPLICATION, lpparam.classLoader, "onCreate",
+                    new HookCallback() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
                                 onAppCreated((Application) param.thisObject);
                             } catch (Throwable t) {
-                                XposedBridge.log(TripModel.TAG + ": setup failed: " + t);
+                                HookBridge.log(TripModel.TAG + ": setup failed: " + t);
                                 TripModel.log("setup failed: " + t);
                             }
                         }
                     });
         } catch (Throwable t) {
-            XposedBridge.log(TripModel.TAG + ": application hook failed: " + t);
+            HookBridge.log(TripModel.TAG + ": application hook failed: " + t);
         }
     }
 
@@ -119,7 +119,7 @@ public final class TripSyncModule implements IXposedHookLoadPackage {
                     AiTravelBridge.Result r = AiTravelBridge.apply(ctx, payload);
                     TripModel.log("sync finished: " + r.text());
                 } catch (Throwable t) {
-                    XposedBridge.log(t);
+                    HookBridge.log(t);
                     TripModel.log("sync failed: " + t);
                 } finally {
                     if (pending != null) {

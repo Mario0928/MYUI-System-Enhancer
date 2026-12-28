@@ -98,7 +98,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.7.0";
+    private static final String VERSION = "1.8.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
     private static final int TAB_COUNT = 9;
     private static final String[] MODULE_TITLES = new String[] {
@@ -3988,7 +3988,7 @@ public class MainActivity extends Activity {
 
         root.addView(makeSectionHeader("三、120Hz 实时陀螺仪取景防抖（无 OIS 救星）"));
         LinearLayout previewCard = makeCard(0x14808080);
-        addSwitch(previewCard, "启用取景画面实时防抖（兼容 TextureView / GLSurfaceView）", stabConfig.previewGyroEnabled, new OnToggle() {
+        addSwitch(previewCard, "启用取景画面实时防抖（Moto 原生相机除外）", stabConfig.previewGyroEnabled, new OnToggle() {
             public void onToggle(boolean v) {
                 stabConfig.previewGyroEnabled = v;
                 pushCamStabConfig();
@@ -4006,7 +4006,7 @@ public class MainActivity extends Activity {
                 pushCamStabConfig();
             }
         });
-        addSwitch(previewCard, "取景顶部显示迷你稳手状态胶囊", stabConfig.showHudIndicator, new OnToggle() {
+        addSwitch(previewCard, "取景顶部显示稳手状态（Moto 原生相机除外）", stabConfig.showHudIndicator, new OnToggle() {
             public void onToggle(boolean v) {
                 stabConfig.showHudIndicator = v;
                 pushCamStabConfig();
@@ -4057,7 +4057,7 @@ public class MainActivity extends Activity {
 
     private void probeCamStabHardware() {
         if (camStabStatusTitle == null || camStabStatusSub == null) return;
-        boolean xprefsOk = StabConfig.isLSPosedXPrefsActive(this);
+        boolean remoteConnected = ((ModuleApplication) getApplication()).isCameraConfigConnected();
         boolean hasOis = false, hasEis = false, hasPreviewEis = false, hasMfnr = false;
         String gyroName = "未检测到";
         try {
@@ -4089,11 +4089,11 @@ public class MainActivity extends Activity {
 
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
-        bg.setColor(xprefsOk ? 0xFF0B6E4F : 0xFF1C4E80);
+        bg.setColor(remoteConnected ? 0xFF0B6E4F : 0xFF1C4E80);
         if (camStabStatusCard != null) camStabStatusCard.setBackground(bg);
 
-        camStabStatusTitle.setText(xprefsOk
-                ? "相机防抖跨进程同步已就绪 ✓ (v" + VERSION + ")"
+        camStabStatusTitle.setText(remoteConnected
+                ? "LSPosed 防抖配置已连接 ✓ (v" + VERSION + ")"
                 : "相机防抖就绪（待在 LSPosed 启用并勾选目标应用）");
         camStabStatusSub.setText(String.format(Locale.US,
                 "后置主摄：OIS=%s · 硬件EIS=%s · 高通MFNR=%s\n陀螺仪：%s",
@@ -4105,9 +4105,6 @@ public class MainActivity extends Activity {
 
     private void pushCamStabConfig() {
         stabConfig.saveToApp(this);
-        for (String pkg : CAM_STAB_TARGET_PKGS) {
-            try { sendBroadcast(stabConfig.toConfigIntent(pkg)); } catch (Throwable ignored) {}
-        }
     }
 
     private void pingCamStabTargets() {

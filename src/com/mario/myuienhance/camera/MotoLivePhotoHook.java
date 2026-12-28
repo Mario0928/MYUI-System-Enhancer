@@ -14,17 +14,17 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * Moto 实况相机（动态照片 Active Photo）模块
  * 通过 Hook MotCamera5 的 McfUtil.readMcfConfig 动态启用 best-shot-video 能力。
  */
-public class MotoLivePhotoHook implements IXposedHookLoadPackage {
+public class MotoLivePhotoHook implements PackageHook {
     private static final String TAG = "MYUIEnhance-Camera";
     private static final String TARGET_PKG = "com.motorola.camera5";
     public static final String PREFS_NAME = "myui_camera_prefs";
@@ -55,22 +55,22 @@ public class MotoLivePhotoHook implements IXposedHookLoadPackage {
     };
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (!TARGET_PKG.equals(lpparam.packageName)) {
             return;
         }
         Log.i(TAG, "Loaded into " + lpparam.packageName + " (" + lpparam.processName + ")");
-        XposedBridge.log(TAG + ": hooking " + lpparam.processName);
+        HookBridge.log(TAG + ": hooking " + lpparam.processName);
 
         try {
-            XposedHelpers.findAndHookMethod(
+            HookReflection.findAndHookMethod(
                     "com.motorola.camera.shared.McfUtil",
                     lpparam.classLoader,
                     "readMcfConfig",
                     Context.class,
                     String.class,
                     boolean.class,
-                    new XC_MethodHook() {
+                    new HookCallback() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Object res = param.getResult();
@@ -104,7 +104,7 @@ public class MotoLivePhotoHook implements IXposedHookLoadPackage {
                                 }
                             } catch (Throwable t) {
                                 Log.e(TAG, "Failed to patch MCF config", t);
-                                XposedBridge.log(t);
+                                HookBridge.log(t);
                             }
                         }
                     }
@@ -112,7 +112,7 @@ public class MotoLivePhotoHook implements IXposedHookLoadPackage {
             Log.i(TAG, "Hooked McfUtil.readMcfConfig successfully");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook McfUtil.readMcfConfig", t);
-            XposedBridge.log(t);
+            HookBridge.log(t);
         }
     }
 
@@ -185,7 +185,7 @@ public class MotoLivePhotoHook implements IXposedHookLoadPackage {
             dev.put("best-shot-video", bsv);
             modified = true;
             Log.i(TAG, "Enabled best-shot-video for device=" + key + " sensors=" + sensorCount + " pre=" + preSec + "s post=" + postSec + "s");
-            XposedBridge.log(TAG + ": enabled best-shot-video for device=" + key + " sensors=" + sensorCount);
+            HookBridge.log(TAG + ": enabled best-shot-video for device=" + key + " sensors=" + sensorCount);
         }
 
         return modified ? root.toString().getBytes(StandardCharsets.UTF_8) : null;

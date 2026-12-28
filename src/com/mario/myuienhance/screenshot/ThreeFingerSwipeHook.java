@@ -25,17 +25,17 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - Moto 三指下拉截屏 Hook (作用域: com.motorola.actions)
  * 作者: Mario
  */
-public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
+public final class ThreeFingerSwipeHook implements PackageHook {
     private static final String TAG = "MYUI-3FSwipe";
     private static final String CHANNEL_NAME = "moto_actions_input_channel";
     private static final String TAKE_SCREENSHOT_SVC =
@@ -78,7 +78,7 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
     private static volatile String sLastTriggerInfo = "尚无记录";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (lpparam == null || !SwipeConfig.TARGET_PKG.equals(lpparam.packageName)) return;
 
         int userId = Process.myUid() / 100000;
@@ -87,7 +87,7 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
             return;
         }
 
-        XposedBridge.log(TAG + ": hooking com.motorola.actions (uid=" + Process.myUid() + ")");
+        HookBridge.log(TAG + ": hooking com.motorola.actions (uid=" + Process.myUid() + ")");
         ClassLoader cl = lpparam.classLoader;
 
         hookAppLifecycle(cl);
@@ -99,7 +99,7 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
 
     private void hookAppLifecycle(ClassLoader cl) {
         try {
-            XposedHelpers.findAndHookMethod(Application.class, "onCreate", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Application.class, "onCreate", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Context) {
@@ -112,8 +112,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
         }
 
         try {
-            Class<?> qsSvc = XposedHelpers.findClass(QUICK_SCREENSHOT_SVC, cl);
-            XposedHelpers.findAndHookMethod(qsSvc, "onCreate", new XC_MethodHook() {
+            Class<?> qsSvc = HookReflection.findClass(QUICK_SCREENSHOT_SVC, cl);
+            HookReflection.findAndHookMethod(qsSvc, "onCreate", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Context) {
@@ -195,8 +195,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
 
     private void hookInputMonitorCapture(ClassLoader cl) {
         try {
-            Class<?> proxyCls = XposedHelpers.findClass("motorola.proxy.input.InputManager_proxy", cl);
-            XposedBridge.hookAllMethods(proxyCls, "monitorGestureInput", new XC_MethodHook() {
+            Class<?> proxyCls = HookReflection.findClass("motorola.proxy.input.InputManager_proxy", cl);
+            HookBridge.hookAllMethods(proxyCls, "monitorGestureInput", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -217,8 +217,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
             Log.i(TAG, "Hooked InputManager_proxy.monitorGestureInput");
         } catch (Throwable t) {
             try {
-                Class<?> wrapCls = XposedHelpers.findClass("motorola.wrap.android.view.InputMonitor_wrap", cl);
-                XposedBridge.hookAllConstructors(wrapCls, new XC_MethodHook() {
+                Class<?> wrapCls = HookReflection.findClass("motorola.wrap.android.view.InputMonitor_wrap", cl);
+                HookBridge.hookAllConstructors(wrapCls, new HookCallback() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         if (param.thisObject != null) {
@@ -233,8 +233,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
     private void hookInputEventReceiver(ClassLoader cl) {
         boolean hooked = false;
         try {
-            Class<?> rxInner = XposedHelpers.findClass("motorola.wrap.android.view.InputEventReceiver_wrap$1", cl);
-            XposedHelpers.findAndHookMethod(rxInner, "onInputEvent", InputEvent.class, new XC_MethodHook() {
+            Class<?> rxInner = HookReflection.findClass("motorola.wrap.android.view.InputEventReceiver_wrap$1", cl);
+            HookReflection.findAndHookMethod(rxInner, "onInputEvent", InputEvent.class, new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (param.args != null && param.args.length > 0 && param.args[0] instanceof MotionEvent) {
@@ -250,8 +250,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
 
         if (!hooked) {
             try {
-                Class<?> rxBase = XposedHelpers.findClass("motorola.wrap.android.view.InputEventReceiver_wrap", cl);
-                XposedHelpers.findAndHookMethod(rxBase, "onInputEvent", InputEvent.class, new XC_MethodHook() {
+                Class<?> rxBase = HookReflection.findClass("motorola.wrap.android.view.InputEventReceiver_wrap", cl);
+                HookReflection.findAndHookMethod(rxBase, "onInputEvent", InputEvent.class, new HookCallback() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.args != null && param.args.length > 0 && param.args[0] instanceof MotionEvent) {
@@ -267,8 +267,8 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
 
     private void hookTakeScreenshotService(ClassLoader cl) {
         try {
-            Class<?> svcCls = XposedHelpers.findClass(TAKE_SCREENSHOT_SVC, cl);
-            XposedHelpers.findAndHookMethod(svcCls, "onHandleIntent", Intent.class, new XC_MethodHook() {
+            Class<?> svcCls = HookReflection.findClass(TAKE_SCREENSHOT_SVC, cl);
+            HookReflection.findAndHookMethod(svcCls, "onHandleIntent", Intent.class, new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Context) {
@@ -295,7 +295,7 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
 
     private void hookConflictDialogBlock(ClassLoader cl) {
         try {
-            XposedBridge.hookAllMethods(android.content.ContextWrapper.class, "startActivity", new XC_MethodHook() {
+            HookBridge.hookAllMethods(android.content.ContextWrapper.class, "startActivity", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     SwipeConfig cfg = sConfig;
@@ -501,7 +501,7 @@ public final class ThreeFingerSwipeHook implements IXposedHookLoadPackage {
         Object monitor = sInputMonitorWrap;
         if (monitor == null) return;
         try {
-            XposedHelpers.callMethod(monitor, "pilferPointers");
+            HookReflection.callMethod(monitor, "pilferPointers");
         } catch (Throwable ignored) {}
     }
 

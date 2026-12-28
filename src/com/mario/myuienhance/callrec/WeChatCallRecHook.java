@@ -31,17 +31,17 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - 系统级微信通话录音 Hook (作用域: android)
  * 作者: Mario
  */
-public final class WeChatCallRecHook implements IXposedHookLoadPackage {
+public final class WeChatCallRecHook implements PackageHook {
 
     private static final String TAG = CallRecConfig.TAG;
     private static final String TMP_DIR_PATH = "/data/system/myui_callrec_tmp";
@@ -78,26 +78,26 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
     private static volatile int totalRecordedCount = 0;
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (!"android".equals(lpparam.packageName)) return;
 
         config = CallRecConfig.loadSystemFile();
-        XposedBridge.log(TAG + ": hooking system_server AudioService (enabled=" + config.enabled + ")");
+        HookBridge.log(TAG + ": hooking system_server AudioService (enabled=" + config.enabled + ")");
 
-        Class<?> audioServiceCls = XposedHelpers.findClassIfExists(
+        Class<?> audioServiceCls = HookReflection.findClassIfExists(
                 "com.android.server.audio.AudioService", lpparam.classLoader);
         if (audioServiceCls == null) return;
 
         ensureCtrlThread();
 
-        XposedBridge.hookAllMethods(audioServiceCls, "onSystemReady", new XC_MethodHook() {
+        HookBridge.hookAllMethods(audioServiceCls, "onSystemReady", new HookCallback() {
             @Override protected void afterHookedMethod(MethodHookParam param) { captureAudioService(param.thisObject); }
         });
-        XposedBridge.hookAllConstructors(audioServiceCls, new XC_MethodHook() {
+        HookBridge.hookAllConstructors(audioServiceCls, new HookCallback() {
             @Override protected void afterHookedMethod(MethodHookParam param) { captureAudioService(param.thisObject); }
         });
 
-        XposedBridge.hookAllMethods(audioServiceCls, "onUpdateAudioMode", new XC_MethodHook() {
+        HookBridge.hookAllMethods(audioServiceCls, "onUpdateAudioMode", new HookCallback() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 captureAudioService(param.thisObject);
@@ -111,7 +111,7 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
             }
         });
 
-        XposedBridge.hookAllMethods(audioServiceCls, "onRecordingConfigChange", new XC_MethodHook() {
+        HookBridge.hookAllMethods(audioServiceCls, "onRecordingConfigChange", new HookCallback() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 captureAudioService(param.thisObject);
@@ -123,7 +123,7 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
             }
         });
 
-        XposedBridge.hookAllMethods(audioServiceCls, "onPlaybackConfigChange", new XC_MethodHook() {
+        HookBridge.hookAllMethods(audioServiceCls, "onPlaybackConfigChange", new HookCallback() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 captureAudioService(param.thisObject);
@@ -150,7 +150,7 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
         if (service == null) return;
         if (systemContext == null) {
             try {
-                Object ctx = XposedHelpers.getObjectField(service, "mContext");
+                Object ctx = HookReflection.getObjectField(service, "mContext");
                 if (ctx instanceof Context) systemContext = (Context) ctx;
             } catch (Throwable ignored) {}
         }
@@ -217,12 +217,12 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
             if (!(obj instanceof AudioRecordingConfiguration)) continue;
             AudioRecordingConfiguration arc = (AudioRecordingConfiguration) obj;
             try {
-                int uid = (Integer) XposedHelpers.callMethod(arc, "getClientUid");
+                int uid = (Integer) HookReflection.callMethod(arc, "getClientUid");
                 if (uid == Process.SYSTEM_UID || uid == 0) continue;
                 if (arc.getClientAudioSource() != MediaRecorder.AudioSource.VOICE_COMMUNICATION) continue;
 
                 String pkg = null;
-                try { pkg = (String) XposedHelpers.callMethod(arc, "getClientPackageName"); } catch (Throwable ignored) {}
+                try { pkg = (String) HookReflection.callMethod(arc, "getClientPackageName"); } catch (Throwable ignored) {}
                 if (pkg == null || pkg.isEmpty()) pkg = resolvePackageForUid(uid);
                 if (config.isTargetPackage(pkg, uid)) {
                     foundUid = uid;
@@ -246,12 +246,12 @@ public final class WeChatCallRecHook implements IXposedHookLoadPackage {
             if (!(obj instanceof AudioPlaybackConfiguration)) continue;
             AudioPlaybackConfiguration apc = (AudioPlaybackConfiguration) obj;
             try {
-                boolean active = (Boolean) XposedHelpers.callMethod(apc, "isActive");
+                boolean active = (Boolean) HookReflection.callMethod(apc, "isActive");
                 if (!active) continue;
                 AudioAttributes aa = apc.getAudioAttributes();
                 if (aa == null || aa.getUsage() != AudioAttributes.USAGE_VOICE_COMMUNICATION) continue;
 
-                int uid = (Integer) XposedHelpers.callMethod(apc, "getClientUid");
+                int uid = (Integer) HookReflection.callMethod(apc, "getClientUid");
                 if (uid == Process.SYSTEM_UID || uid == 0) continue;
                 String pkg = resolvePackageForUid(uid);
                 if (config.isTargetPackage(pkg, uid)) {

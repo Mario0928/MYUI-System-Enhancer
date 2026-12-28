@@ -1,16 +1,14 @@
 package com.mario.myuienhance.camstab;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.util.Log;
 
 import org.json.JSONObject;
 
-import de.robv.android.xposed.XSharedPreferences;
+import com.mario.myuienhance.ModuleApplication;
 
 /**
- * myui系统增强 - 相机防抖配置模型与跨进程同步 (LSPosed XSharedPreferences + Broadcast 热更新)
+ * myui系统增强 - 相机防抖配置模型与跨进程同步 (LSPosed Remote Preferences)
  * 作者: Mario
  */
 public final class StabConfig {
@@ -20,7 +18,6 @@ public final class StabConfig {
     public static final String PREFS_NAME = "myui_cam_stab_prefs";
     public static final String KEY_JSON = "config_json";
 
-    public static final String ACTION_CONFIG = "com.mario.myuienhance.camstab.ACTION_CONFIG";
     public static final String ACTION_PING = "com.mario.myuienhance.camstab.ACTION_PING";
     public static final String ACTION_PONG = "com.mario.myuienhance.camstab.ACTION_PONG";
 
@@ -38,7 +35,7 @@ public final class StabConfig {
     public boolean previewGyroEnabled = true;    // 实时 120Hz 陀螺仪取景防抖
     public int previewStrengthPct = 85;          // 取景防抖补偿强度 (%), 范围 0..120
     public int previewOverscanPct = 10;          // 预览边缘裁切余量 (%), 范围 4..18
-    public boolean showHudIndicator = true;      // 取景顶部迷你稳手状态胶囊
+    public boolean showHudIndicator = false;      // 取景顶部迷你稳手状态胶囊
 
     public void clamp() {
         if (fastShutterMode < FAST_SHUTTER_OFF || fastShutterMode > FAST_SHUTTER_STRONG) {
@@ -94,67 +91,23 @@ public final class StabConfig {
             c.previewGyroEnabled = o.optBoolean("previewGyroEnabled", true);
             c.previewStrengthPct = o.optInt("previewStrengthPct", 85);
             c.previewOverscanPct = o.optInt("previewOverscanPct", 10);
-            c.showHudIndicator = o.optBoolean("showHudIndicator", true);
+            c.showHudIndicator = o.optBoolean("showHudIndicator", false);
         } catch (Throwable ignored) {}
         c.clamp();
         return c;
     }
 
-    @SuppressWarnings("deprecation")
-    public static SharedPreferences openWritablePrefs(Context ctx) {
-        try {
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-        } catch (SecurityException e) {
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        }
+    public static SharedPreferences openLocalPreferences(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    @SuppressWarnings("deprecation")
-    public static boolean isLSPosedXPrefsActive(Context ctx) {
-        try {
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
+    public static StabConfig loadFromApp(Context context) {
+        return fromJson(openLocalPreferences(context).getString(KEY_JSON, null));
     }
 
-    public static StabConfig loadFromApp(Context ctx) {
-        SharedPreferences sp = openWritablePrefs(ctx);
-        String json = sp.getString(KEY_JSON, null);
-        if (json != null && !json.isEmpty()) {
-            return fromJson(json);
-        }
-        return new StabConfig();
-    }
-
-    public void saveToApp(Context ctx) {
-        clamp();
-        SharedPreferences sp = openWritablePrefs(ctx);
-        sp.edit().putString(KEY_JSON, toJson()).commit();
-    }
-
-    public static StabConfig loadFromXPrefs() {
-        try {
-            XSharedPreferences xsp = new XSharedPreferences(MODULE_PKG, PREFS_NAME);
-            xsp.reload();
-            String json = xsp.getString(KEY_JSON, null);
-            if (json != null && !json.isEmpty()) {
-                return fromJson(json);
-            }
-        } catch (Throwable t) {
-            Log.d(TAG, "loadFromXPrefs fallback: " + t.getMessage());
-        }
-        return new StabConfig();
-    }
-
-    public Intent toConfigIntent(String targetPkg) {
-        Intent i = new Intent(ACTION_CONFIG);
-        if (targetPkg != null && !targetPkg.isEmpty()) {
-            i.setPackage(targetPkg);
-        }
-        i.putExtra(KEY_JSON, toJson());
-        return i;
+    public void saveToApp(Context context) {
+        ModuleApplication application = (ModuleApplication) context.getApplicationContext();
+        application.saveCameraConfig(toJson());
     }
 
     public static String fastShutterLabel(int mode) {

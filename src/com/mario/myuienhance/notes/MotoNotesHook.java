@@ -23,11 +23,11 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - Moto 笔记增强 Hook（作用域：com.motorola.stylus）
@@ -37,7 +37,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 2. 优化移除「绘图」选项（底部导航栏绘图标签 + ViewPager2 绘图页 + 悬浮新建绘图 + 编辑页绘图模式按钮）
  * 3. 待办事项实时双向同步桥（向 2×2 桌面小组件推送 .mntc 清单，支持直接勾选回写与点击直达）
  */
-public final class MotoNotesHook implements IXposedHookLoadPackage {
+public final class MotoNotesHook implements PackageHook {
     private static final String TAG = "MYUI-Notes";
     private static final String TARGET_PKG = NotesConfig.TARGET_PKG;
 
@@ -171,12 +171,12 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
             + "})();";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (lpparam == null || !TARGET_PKG.equals(lpparam.packageName)) return;
 
         sProcName = lpparam.processName != null ? lpparam.processName : "";
         Log.i(TAG, "Loaded into " + sProcName);
-        XposedBridge.log(TAG + ": hooking " + sProcName);
+        HookBridge.log(TAG + ": hooking " + sProcName);
 
         hookApplication(lpparam.classLoader);
         if (sProcName.endsWith(":UI") || TARGET_PKG.equals(sProcName)) {
@@ -188,11 +188,11 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
 
     private void hookApplication(ClassLoader cl) {
         try {
-            XposedHelpers.findAndHookMethod(
+            HookReflection.findAndHookMethod(
                     "com.motorola.stylus.StylusApp",
                     cl,
                     "onCreate",
-                    new XC_MethodHook() {
+                    new HookCallback() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
@@ -207,7 +207,7 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             Log.w(TAG, "StylusApp hook fallback to Application", t);
             try {
-                XposedHelpers.findAndHookMethod(Application.class, "onCreate", new XC_MethodHook() {
+                HookReflection.findAndHookMethod(Application.class, "onCreate", new HookCallback() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         if (sApp == null && param.thisObject instanceof Application) {
@@ -368,8 +368,8 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         patchStaticEmptyTemplate(cl, "com.motorola.stylus.note.text.TextNoteActivity", "x1");
 
         try {
-            final Class<?> webLayerClass = XposedHelpers.findClass("i4.b0", cl);
-            XposedBridge.hookAllMethods(webLayerClass, "o", new XC_MethodHook() {
+            final Class<?> webLayerClass = HookReflection.findClass("i4.b0", cl);
+            HookBridge.hookAllMethods(webLayerClass, "o", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     applyBlankTemplateField(webLayerClass, "C0");
@@ -380,8 +380,8 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         }
 
         try {
-            final Class<?> textActClass = XposedHelpers.findClass("com.motorola.stylus.note.text.TextNoteActivity", cl);
-            XposedBridge.hookAllMethods(textActClass, "h1", new XC_MethodHook() {
+            final Class<?> textActClass = HookReflection.findClass("com.motorola.stylus.note.text.TextNoteActivity", cl);
+            HookBridge.hookAllMethods(textActClass, "h1", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     applyBlankTemplateField(textActClass, "x1");
@@ -392,8 +392,8 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         }
 
         try {
-            Class<?> composerClass = XposedHelpers.findClass("com.motorola.stylus.note.text.composer.EditTextComposer", cl);
-            XC_MethodHook htmlHook = new XC_MethodHook() {
+            Class<?> composerClass = HookReflection.findClass("com.motorola.stylus.note.text.composer.EditTextComposer", cl);
+            HookCallback htmlHook = new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.fixBlankSelectCopy) return;
@@ -414,7 +414,7 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
                     }
                 }
             };
-            XC_MethodHook attachHook = new XC_MethodHook() {
+            HookCallback attachHook = new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof WebView) {
@@ -422,12 +422,12 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
                     }
                 }
             };
-            XposedBridge.hookAllMethods(composerClass, "Q", htmlHook);
-            XposedBridge.hookAllMethods(composerClass, "setHtml", htmlHook);
-            XposedBridge.hookAllMethods(composerClass, "onAttachedToWindow", attachHook);
+            HookBridge.hookAllMethods(composerClass, "Q", htmlHook);
+            HookBridge.hookAllMethods(composerClass, "setHtml", htmlHook);
+            HookBridge.hookAllMethods(composerClass, "onAttachedToWindow", attachHook);
             try {
-                Class<?> webClientClass = XposedHelpers.findClass("i4.e", cl);
-                XposedBridge.hookAllMethods(webClientClass, "onPageFinished", new XC_MethodHook() {
+                Class<?> webClientClass = HookReflection.findClass("i4.e", cl);
+                HookBridge.hookAllMethods(webClientClass, "onPageFinished", new HookCallback() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         if (param.args != null && param.args.length > 0 && param.args[0] instanceof WebView) {
@@ -442,11 +442,11 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
+            HookReflection.findAndHookMethod(
                     ClipboardManager.class,
                     "setPrimaryClip",
                     ClipData.class,
-                    new XC_MethodHook() {
+                    new HookCallback() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             if (!sConfig.fixBlankSelectCopy) return;
@@ -487,7 +487,7 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
 
     private static void patchStaticEmptyTemplate(ClassLoader cl, String className, String fieldName) {
         try {
-            Class<?> cls = XposedHelpers.findClass(className, cl);
+            Class<?> cls = HookReflection.findClass(className, cl);
             applyBlankTemplateField(cls, fieldName);
         } catch (Throwable t) {
             Log.w(TAG, "Static field patch skipped for " + className + "." + fieldName + ": " + t.getMessage());
@@ -572,14 +572,14 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
     // ==================== FEATURE 2: 优化移除「绘图」选项 ====================
     private void hookHideDrawingUi(ClassLoader cl) {
         try {
-            Class<?> mgrClass = XposedHelpers.findClass("com.motorola.stylus.manager.NoteManagerActivity", cl);
-            XposedHelpers.findAndHookMethod(mgrClass, "onCreate", android.os.Bundle.class, new XC_MethodHook() {
+            Class<?> mgrClass = HookReflection.findClass("com.motorola.stylus.manager.NoteManagerActivity", cl);
+            HookReflection.findAndHookMethod(mgrClass, "onCreate", android.os.Bundle.class, new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
                         if (sConfig.hideDrawTab) {
                             Object act = param.thisObject;
-                            Object h0Obj = XposedHelpers.getObjectField(act, "h0");
+                            Object h0Obj = HookReflection.getObjectField(act, "h0");
                             boolean removedFrag = false;
                             if (h0Obj instanceof List) {
                                 List<?> frags = (List<?>) h0Obj;
@@ -593,21 +593,21 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
                                 }
                             }
 
-                            Object vp2 = XposedHelpers.getObjectField(act, "Z");
+                            Object vp2 = HookReflection.getObjectField(act, "Z");
                             if (removedFrag && vp2 != null) {
                                 try {
-                                    Object adapter = XposedHelpers.callMethod(vp2, "getAdapter");
+                                    Object adapter = HookReflection.callMethod(vp2, "getAdapter");
                                     if (adapter != null) {
-                                        XposedHelpers.callMethod(vp2, "setAdapter", adapter);
+                                        HookReflection.callMethod(vp2, "setAdapter", adapter);
                                     }
                                 } catch (Throwable t2) {
                                     Log.w(TAG, "ViewPager2 adapter refresh warning", t2);
                                 }
                             }
 
-                            Object nav = XposedHelpers.getObjectField(act, "g0");
+                            Object nav = HookReflection.getObjectField(act, "g0");
                             if (nav != null) {
-                                Menu menu = (Menu) XposedHelpers.callMethod(nav, "getMenu");
+                                Menu menu = (Menu) HookReflection.callMethod(nav, "getMenu");
                                 if (menu != null) {
                                     menu.removeItem(ID_NAV_DRAWINGS);
                                     for (int idx = menu.size() - 1; idx >= 0; idx--) {
@@ -632,7 +632,7 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
                     }
                 }
             });
-            XposedBridge.hookAllMethods(mgrClass, "onNewIntent", new XC_MethodHook() {
+            HookBridge.hookAllMethods(mgrClass, "onNewIntent", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Activity && param.args != null && param.args.length > 0 && param.args[0] instanceof Intent) {
@@ -645,8 +645,8 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         }
 
         try {
-            Class<?> vp2Cls = XposedHelpers.findClass("androidx.viewpager2.widget.ViewPager2", cl);
-            XC_MethodHook vpRemap = new XC_MethodHook() {
+            Class<?> vp2Cls = HookReflection.findClass("androidx.viewpager2.widget.ViewPager2", cl);
+            HookCallback vpRemap = new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.hideDrawTab) return;
@@ -654,24 +654,24 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
                     int requested = (Integer) param.args[0];
                     if (requested < 2) return;
                     try {
-                        Object adapter = XposedHelpers.callMethod(param.thisObject, "getAdapter");
+                        Object adapter = HookReflection.callMethod(param.thisObject, "getAdapter");
                         if (adapter == null) return;
                         Object listObj = null;
-                        try { listObj = XposedHelpers.getObjectField(adapter, "m"); } catch (Throwable ignored) {}
+                        try { listObj = HookReflection.getObjectField(adapter, "m"); } catch (Throwable ignored) {}
                         if (listObj instanceof List && ((List<?>) listObj).size() == 2) {
                             param.args[0] = 1;
                         }
                     } catch (Throwable ignored) {}
                 }
             };
-            XposedBridge.hookAllMethods(vp2Cls, "setCurrentItem", vpRemap);
+            HookBridge.hookAllMethods(vp2Cls, "setCurrentItem", vpRemap);
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook ViewPager2.setCurrentItem", t);
         }
 
         try {
-            Class<?> fabCls = XposedHelpers.findClass("com.motorola.stylus.note.checklist.widget.FabMenuLayout", cl);
-            XposedBridge.hookAllMethods(fabCls, "setMenu", new XC_MethodHook() {
+            Class<?> fabCls = HookReflection.findClass("com.motorola.stylus.note.checklist.widget.FabMenuLayout", cl);
+            HookBridge.hookAllMethods(fabCls, "setMenu", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.hideDrawTab) return;
@@ -696,8 +696,8 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
         }
 
         try {
-            Class<?> barCls = XposedHelpers.findClass("com.motorola.stylus.note.menu.BottomToolBar", cl);
-            XposedBridge.hookAllMethods(barCls, "setup", new XC_MethodHook() {
+            Class<?> barCls = HookReflection.findClass("com.motorola.stylus.note.menu.BottomToolBar", cl);
+            HookBridge.hookAllMethods(barCls, "setup", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.hideDrawTool) return;
@@ -760,31 +760,31 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
     // ==================== FEATURE 3: 待办事项实时同步钩子 ====================
     private void hookTodoSyncEvents(ClassLoader cl) {
         try {
-            Class<?> repoCls = XposedHelpers.findClass("com.motorola.stylus.note.o0", cl);
-            XC_MethodHook syncHook = new XC_MethodHook() {
+            Class<?> repoCls = HookReflection.findClass("com.motorola.stylus.note.o0", cl);
+            HookCallback syncHook = new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     scheduleTodosPush(400L);
                 }
             };
-            XposedBridge.hookAllMethods(repoCls, "h0", syncHook);
-            XposedBridge.hookAllMethods(repoCls, "g0", syncHook);
+            HookBridge.hookAllMethods(repoCls, "h0", syncHook);
+            HookBridge.hookAllMethods(repoCls, "g0", syncHook);
             Log.i(TAG, "Hooked NoteRepositoryImpl (o0) for live todo widget sync");
         } catch (Throwable t) {
             Log.w(TAG, "NoteRepositoryImpl hook skipped: " + t.getMessage());
         }
 
         try {
-            Class<?> chkAct = XposedHelpers.findClass("com.motorola.stylus.note.checklist.ChecklistNoteActivity", cl);
-            XC_MethodHook chkSyncHook = new XC_MethodHook() {
+            Class<?> chkAct = HookReflection.findClass("com.motorola.stylus.note.checklist.ChecklistNoteActivity", cl);
+            HookCallback chkSyncHook = new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     scheduleTodosPush(450L);
                 }
             };
-            XposedBridge.hookAllMethods(chkAct, "V", chkSyncHook);
-            XposedBridge.hookAllMethods(chkAct, "onBackPressed", chkSyncHook);
-            XposedBridge.hookAllMethods(chkAct, "onDestroy", chkSyncHook);
+            HookBridge.hookAllMethods(chkAct, "V", chkSyncHook);
+            HookBridge.hookAllMethods(chkAct, "onBackPressed", chkSyncHook);
+            HookBridge.hookAllMethods(chkAct, "onDestroy", chkSyncHook);
             Log.i(TAG, "Hooked ChecklistNoteActivity for live todo widget sync");
         } catch (Throwable t) {
             Log.w(TAG, "ChecklistNoteActivity hook skipped: " + t.getMessage());
@@ -807,9 +807,9 @@ public final class MotoNotesHook implements IXposedHookLoadPackage {
             @Override
             public void run() {
                 try {
-                    Object vp2 = XposedHelpers.getObjectField(act, "Z");
+                    Object vp2 = HookReflection.getObjectField(act, "Z");
                     if (vp2 != null) {
-                        XposedHelpers.callMethod(vp2, "setCurrentItem", 2, false);
+                        HookReflection.callMethod(vp2, "setCurrentItem", 2, false);
                     }
                 } catch (Throwable ignored) {}
 

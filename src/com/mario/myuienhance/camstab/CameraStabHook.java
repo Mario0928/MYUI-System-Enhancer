@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.hardware.Camera;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -32,11 +33,11 @@ import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - 通用框架级 Camera1 + Camera2 + 陀螺仪五层防抖 Hook
@@ -44,8 +45,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 不依赖微信或任何第三方应用的特定版本与私有混淆类，全版本通用。
  * 作者: Mario
  */
-public final class CameraStabHook implements IXposedHookLoadPackage {
+public final class CameraStabHook implements PackageHook {
     private static final String TAG = "MYUI-CamStab";
+    private static final String MOTO_CAMERA_PACKAGE = "com.motorola.camera5";
     private static final int VIDEO_STAB_MODE_ON = 1;
     private static final int VIDEO_STAB_MODE_PREVIEW = 2; // Android 13+ PREVIEW_STABILIZATION
 
@@ -71,6 +73,13 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
     private static volatile String sPkgName = "";
     private static volatile Context sAppContext;
     private static volatile StabConfig sConfig = new StabConfig();
+    private static SharedPreferences remotePrefs;
+    private static final SharedPreferences.OnSharedPreferenceChangeListener CONFIG_LISTENER =
+            (preferences, key) -> {
+                if (key == null || StabConfig.KEY_JSON.equals(key)) {
+                    refreshConfig(preferences);
+                }
+            };
     private static volatile boolean sIpcRegistered = false;
     private static volatile boolean sCameraActive = false;
     private static volatile String sLastCamera2Id = "0";
@@ -96,7 +105,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
     private static volatile String sLastEvent = "等待相机开启";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (lpparam == null || lpparam.packageName == null) return;
         String pkg = lpparam.packageName;
         String proc = lpparam.processName != null ? lpparam.processName : pkg;
@@ -108,15 +117,15 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
             return;
         }
         sPkgName = pkg;
-        sConfig = StabConfig.loadFromXPrefs();
+        connectRemoteConfig();
 
-        XposedBridge.log(TAG + ": loaded in " + proc
+        HookBridge.log(TAG + ": loaded in " + proc
                 + " (enabled=" + sConfig.enabled
                 + ", hwEis=" + sConfig.hwEisEnabled
                 + ", mfnr=" + sConfig.hwMfnrZslEnabled
                 + ", fastShutter=" + sConfig.fastShutterMode
                 + ", steady=" + sConfig.steadyShutterEnabled
-                + ", previewGyro=" + sConfig.previewGyroEnabled + ")");
+                + ", previewGyro=" + (sConfig.previewGyroEnabled && supportsPreviewOverlay()) + ")");
 
         hookApplicationAndActivity();
         hookCamera1();
@@ -125,7 +134,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
 
     private void hookApplicationAndActivity() {
         try {
-            XposedHelpers.findAndHookMethod(Application.class, "onCreate", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Application.class, "onCreate", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Context) {
@@ -138,13 +147,15 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
         }
 
         try {
-            XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Activity.class, "onResume", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Activity) {
                         Activity act = (Activity) param.thisObject;
                         ensureAppInitialized(act);
-                        PreviewStabilizerOverlay.get().setCurrentActivity(act);
+                        if (supportsPreviewOverlay()) {
+                            PreviewStabilizerOverlay.get().setCurrentActivity(act);
+                        }
                         updateDisplayRotation(act);
                     }
                 }
@@ -153,8 +164,11 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
             Log.w(TAG, "hook Activity.onResume failed: " + t.getMessage());
         }
 
+        // Moto renders a full-screen GL surface behind its bottom controls.
+        // Do not attach the software transform or its HUD to that surface.
+        if (!supportsPreviewOverlay()) return;
         try {
-            XposedHelpers.findAndHookMethod(TextureView.class, "onAttachedToWindow", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(TextureView.class, "onAttachedToWindow", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (sCameraActive && param.thisObject instanceof View) {
@@ -162,7 +176,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                     }
                 }
             });
-            XposedHelpers.findAndHookMethod(SurfaceView.class, "onAttachedToWindow", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(SurfaceView.class, "onAttachedToWindow", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (sCameraActive && param.thisObject instanceof View) {
@@ -171,6 +185,10 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable ignored) {}
+    }
+
+    private static boolean supportsPreviewOverlay() {
+        return !MOTO_CAMERA_PACKAGE.equals(sPkgName);
     }
 
     private static void considerPreviewView(final View v) {
@@ -185,6 +203,32 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
         });
     }
 
+    private static synchronized void connectRemoteConfig() {
+        try {
+            if (remotePrefs == null) {
+                SharedPreferences preferences = HookBridge.framework()
+                        .getRemotePreferences(StabConfig.PREFS_NAME);
+                preferences.registerOnSharedPreferenceChangeListener(CONFIG_LISTENER);
+                remotePrefs = preferences;
+            }
+            refreshConfig(remotePrefs);
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "LSPosed camera settings unavailable", failure);
+        }
+    }
+
+    private static synchronized void refreshConfig(SharedPreferences preferences) {
+        try {
+            StabConfig current = StabConfig.fromJson(preferences.getString(StabConfig.KEY_JSON, null));
+            sConfig = current;
+            if (supportsPreviewOverlay()) {
+                PreviewStabilizerOverlay.get().updateConfig(current);
+            }
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Could not read LSPosed camera settings", failure);
+        }
+    }
+
     private static void ensureAppInitialized(Context ctx) {
         if (ctx == null) return;
         Context app = ctx.getApplicationContext();
@@ -195,26 +239,19 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
         synchronized (CameraStabHook.class) {
             if (sIpcRegistered) return;
             sIpcRegistered = true;
-            sConfig = StabConfig.loadFromXPrefs();
+            connectRemoteConfig();
             BroadcastReceiver rx = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (intent == null || intent.getAction() == null) return;
                     String act = intent.getAction();
-                    if (StabConfig.ACTION_CONFIG.equals(act)) {
-                        String json = intent.getStringExtra(StabConfig.KEY_JSON);
-                        if (json != null && !json.isEmpty()) {
-                            sConfig = StabConfig.fromJson(json);
-                            PreviewStabilizerOverlay.get().updateConfig(sConfig);
-                        }
-                        sendPong(context);
-                    } else if (StabConfig.ACTION_PING.equals(act)) {
+                    if (StabConfig.ACTION_PING.equals(act)) {
+                        connectRemoteConfig();
                         sendPong(context);
                     }
                 }
             };
             IntentFilter filter = new IntentFilter();
-            filter.addAction(StabConfig.ACTION_CONFIG);
             filter.addAction(StabConfig.ACTION_PING);
             try {
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -268,12 +305,14 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
         sCameraActive = true;
         sLastIsFront = isFront;
         sLastApiUsed = apiDesc;
-        sConfig = StabConfig.loadFromXPrefs();
+        connectRemoteConfig();
         Context ctx = sAppContext;
         if (ctx != null && sConfig.enabled) {
             GyroStabilizerEngine.get().setCameraGeometry(isFront, Surface.ROTATION_0);
             GyroStabilizerEngine.get().acquire(ctx);
-            PreviewStabilizerOverlay.get().start(sConfig);
+            if (supportsPreviewOverlay()) {
+                PreviewStabilizerOverlay.get().start(sConfig);
+            }
         }
         recordEvent("相机开启 (" + apiDesc + (isFront ? " 前置" : " 后置") + ")");
     }
@@ -289,7 +328,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
     @SuppressWarnings("deprecation")
     private void hookCamera1() {
         try {
-            XposedBridge.hookAllMethods(Camera.class, "open", new XC_MethodHook() {
+            HookBridge.hookAllMethods(Camera.class, "open", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.getResult() == null) return;
@@ -308,25 +347,25 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedHelpers.findAndHookMethod(Camera.class, "startPreview", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Camera.class, "startPreview", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (!sCameraActive) {
                         onCameraOpened(sLastIsFront, "Camera1 #" + sLastCamera1Id);
-                    } else if (sConfig.enabled) {
+                    } else if (sConfig.enabled && supportsPreviewOverlay()) {
                         PreviewStabilizerOverlay.get().start(sConfig);
                     }
                 }
             });
 
-            XposedHelpers.findAndHookMethod(Camera.class, "release", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Camera.class, "release", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     onCameraClosed("Camera1");
                 }
             });
 
-            XposedHelpers.findAndHookMethod(Camera.class, "setParameters", Camera.Parameters.class, new XC_MethodHook() {
+            HookReflection.findAndHookMethod(Camera.class, "setParameters", Camera.Parameters.class, new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     StabConfig c = sConfig;
@@ -346,19 +385,19 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                     try {
                         Camera.Parameters p = (Camera.Parameters) param.args[0];
                         p.unflatten((String) origFlat);
-                        XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args);
+                        HookBridge.invokeOriginalMethod(param.method, param.thisObject, param.args);
                         param.setResult(null);
                         Log.w(TAG, "Camera1 setParameters rejected injected params; safely rolled back");
                     } catch (Throwable ignored) {}
                 }
             });
 
-            XposedHelpers.findAndHookMethod(Camera.class, "takePicture",
+            HookReflection.findAndHookMethod(Camera.class, "takePicture",
                     Camera.ShutterCallback.class,
                     Camera.PictureCallback.class,
                     Camera.PictureCallback.class,
                     Camera.PictureCallback.class,
-                    new XC_MethodHook() {
+                    new HookCallback() {
                         @Override
                         protected void beforeHookedMethod(final MethodHookParam param) {
                             StabConfig c = sConfig;
@@ -382,7 +421,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                                                 gyro.lastWaitMs, gyro.lastPeakDps, gyro.lastReleaseDps));
                                         sInTakePictureBypass.set(Boolean.TRUE);
                                         try {
-                                            XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args);
+                                            HookBridge.invokeOriginalMethod(param.method, param.thisObject, param.args);
                                         } catch (Throwable t) {
                                             Log.w(TAG, "Camera1 takePicture invoke failed: " + t.getMessage());
                                         } finally {
@@ -490,7 +529,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
     // ==================== Camera2 Hooks (android.hardware.camera2.*) ====================
     private void hookCamera2(ClassLoader cl) {
         try {
-            XposedBridge.hookAllMethods(CameraManager.class, "openCamera", new XC_MethodHook() {
+            HookBridge.hookAllMethods(CameraManager.class, "openCamera", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (param.args == null || param.args.length == 0 || !(param.args[0] instanceof String)) return;
@@ -501,16 +540,16 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                 }
             });
 
-            Class<?> camDevImplCls = XposedHelpers.findClass("android.hardware.camera2.impl.CameraDeviceImpl", cl);
+            Class<?> camDevImplCls = HookReflection.findClass("android.hardware.camera2.impl.CameraDeviceImpl", cl);
 
-            XposedHelpers.findAndHookMethod(camDevImplCls, "close", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(camDevImplCls, "close", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     onCameraClosed("Camera2");
                 }
             });
 
-            XposedBridge.hookAllMethods(camDevImplCls, "createCaptureSessionInternal", new XC_MethodHook() {
+            HookBridge.hookAllMethods(camDevImplCls, "createCaptureSessionInternal", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     StabConfig c = sConfig;
@@ -546,7 +585,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedHelpers.findAndHookMethod(CaptureRequest.Builder.class, "build", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(CaptureRequest.Builder.class, "build", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (Boolean.TRUE.equals(sInSessionBuildBypass.get())) return;
@@ -565,7 +604,7 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedBridge.hookAllMethods(camDevImplCls, "submitCaptureRequest", new XC_MethodHook() {
+            HookBridge.hookAllMethods(camDevImplCls, "submitCaptureRequest", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     StabConfig c = sConfig;
@@ -730,9 +769,9 @@ public final class CameraStabHook implements IXposedHookLoadPackage {
 
     private static String resolveBuilderCameraId(CaptureRequest.Builder b) {
         try {
-            Object req = XposedHelpers.getObjectField(b, "mRequest");
+            Object req = HookReflection.getObjectField(b, "mRequest");
             if (req != null) {
-                Object id = XposedHelpers.getObjectField(req, "mLogicalCameraId");
+                Object id = HookReflection.getObjectField(req, "mLogicalCameraId");
                 if (id instanceof String && !((String) id).isEmpty()) return (String) id;
             }
         } catch (Throwable ignored) {}

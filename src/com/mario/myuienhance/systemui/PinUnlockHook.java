@@ -13,11 +13,11 @@ import android.util.Log;
 
 import java.lang.ref.WeakReference;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * 锁屏 PIN 输完自动确认解锁（支持 4 位 / 6 位 / 自定义位数）
@@ -27,7 +27,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *  - 保留系统自带的「连续输错 5 次自动恢复确认键」安全防护；
  *  - 配置存储于 Device Protected Storage，冷重启首次解锁（BFU）同样生效。
  */
-public final class PinUnlockHook implements IXposedHookLoadPackage {
+public final class PinUnlockHook implements PackageHook {
     private static final String TAG = "MYUIEnhance-Pin";
     private static final String SYSTEMUI_PKG = "com.android.systemui";
     private static final String CONTROLLER_CLASS = "com.android.keyguard.KeyguardPinViewController";
@@ -48,17 +48,17 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
     private static final Handler sMainHandler = new Handler(Looper.getMainLooper());
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (!SYSTEMUI_PKG.equals(lpparam.packageName)) return;
         if (!SYSTEMUI_PKG.equals(lpparam.processName)) return;
 
         // 1. Hook SystemUIApplication.onCreate to load Device-Protected prefs & register IPC receiver
         try {
-            XposedHelpers.findAndHookMethod(
+            HookReflection.findAndHookMethod(
                     "com.android.systemui.SystemUIApplication",
                     lpparam.classLoader,
                     "onCreate",
-                    new XC_MethodHook() {
+                    new HookCallback() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
@@ -76,17 +76,17 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
 
         // 2. Hook KeyguardPinViewController
         try {
-            Class<?> ctrlClass = XposedHelpers.findClass(CONTROLLER_CLASS, lpparam.classLoader);
+            Class<?> ctrlClass = HookReflection.findClass(CONTROLLER_CLASS, lpparam.classLoader);
 
-            XposedHelpers.findAndHookMethod(ctrlClass, "isAutoPinConfirmEnabledInSettings", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(ctrlClass, "isAutoPinConfirmEnabledInSettings", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (!sEnabled) return;
                     try {
-                        long curLen = XposedHelpers.getLongField(param.thisObject, "mPinLength");
+                        long curLen = HookReflection.getLongField(param.thisObject, "mPinLength");
                         if (curLen < 4L) {
                             syncControllerPinLength(param.thisObject);
-                            curLen = XposedHelpers.getLongField(param.thisObject, "mPinLength");
+                            curLen = HookReflection.getLongField(param.thisObject, "mPinLength");
                         }
                         if (curLen >= 4L) {
                             param.setResult(Boolean.TRUE);
@@ -97,7 +97,7 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedHelpers.findAndHookMethod(ctrlClass, "onViewAttached", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(ctrlClass, "onViewAttached", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
@@ -119,13 +119,13 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedHelpers.findAndHookMethod(ctrlClass, "onResume", int.class, new XC_MethodHook() {
+            HookReflection.findAndHookMethod(ctrlClass, "onResume", int.class, new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
                         sControllerRef = new WeakReference<>(param.thisObject);
                         syncControllerPinLength(param.thisObject);
-                        XposedHelpers.callMethod(param.thisObject, "updateAutoConfirmationState");
+                        HookReflection.callMethod(param.thisObject, "updateAutoConfirmationState");
                     } catch (Throwable t) {
                         Log.w(TAG, "onResume hook error", t);
                     }
@@ -133,10 +133,10 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
             });
 
             Log.i(TAG, "Hooked KeyguardPinViewController for auto PIN confirm");
-            XposedBridge.log(TAG + ": hooked KeyguardPinViewController");
+            HookBridge.log(TAG + ": hooked KeyguardPinViewController");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook KeyguardPinViewController", t);
-            XposedBridge.log(t);
+            HookBridge.log(t);
         }
     }
 
@@ -199,7 +199,7 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
                 if (ctrl == null) return;
                 try {
                     syncControllerPinLength(ctrl);
-                    XposedHelpers.callMethod(ctrl, "updateAutoConfirmationState");
+                    HookReflection.callMethod(ctrl, "updateAutoConfirmationState");
                 } catch (Throwable t) {
                     Log.w(TAG, "refreshLiveController failed", t);
                 }
@@ -212,7 +212,7 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
         sLastSysPinLen = sysLen;
         if (!sEnabled) {
             sLastEffectiveLen = sysLen;
-            XposedHelpers.setLongField(controller, "mPinLength", sysLen);
+            HookReflection.setLongField(controller, "mPinLength", sysLen);
             return;
         }
         long targetLen;
@@ -222,22 +222,22 @@ public final class PinUnlockHook implements IXposedHookLoadPackage {
             targetLen = (sysLen >= 4L) ? sysLen : 4L;
         }
         sLastEffectiveLen = targetLen;
-        XposedHelpers.setLongField(controller, "mPinLength", targetLen);
+        HookReflection.setLongField(controller, "mPinLength", targetLen);
     }
 
     private static long readSystemPinLength(Object controller) {
         try {
-            Object lpu = XposedHelpers.getObjectField(controller, "mLockPatternUtils");
-            Object userInteractor = XposedHelpers.getObjectField(controller, "mSelectedUserInteractor");
+            Object lpu = HookReflection.getObjectField(controller, "mLockPatternUtils");
+            Object userInteractor = HookReflection.getObjectField(controller, "mSelectedUserInteractor");
             int userId = 0;
             if (userInteractor != null) {
-                Object uidObj = XposedHelpers.callMethod(userInteractor, "getSelectedUserId");
+                Object uidObj = HookReflection.callMethod(userInteractor, "getSelectedUserId");
                 if (uidObj instanceof Integer) {
                     userId = (Integer) uidObj;
                 }
             }
             if (lpu != null) {
-                Object lenObj = XposedHelpers.callMethod(lpu, "getPinLength", userId);
+                Object lenObj = HookReflection.callMethod(lpu, "getPinLength", userId);
                 if (lenObj instanceof Integer) {
                     return ((Integer) lenObj).longValue();
                 }

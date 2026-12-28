@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.7.0`  
+> **当前版本**：`v1.8.0`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola moto g100 / XT2533-4（Android 16 / MYUI）
 
 ---
@@ -69,9 +69,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.7.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.8.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.7.0.apk
+adb install --user 0 -r myui系统增强-v1.8.0.apk
 ```
 > 若此前安装了独立测试版 **Moto三指下拉截屏**、**微信通话录音** 或 **相机防抖增强**，请在启用 `myui系统增强 v1.6.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
 
@@ -120,6 +120,10 @@ MYUI-System-Enhancer/
 
 ## 更新日志
 
+### v1.8.0
+- **全面迁移至 libxposed API 102（现代 LSPosed 接口）**：修复 v1.7.0 在最新版 LSPosed 上无法加载的兼容性问题。入口改为 `XposedModule`（`META-INF/xposed/java_init.list` / `module.prop` / `scope.list`），移除旧版 `assets/xposed_init` 与 `de.robv.android.xposed` 依赖；各 Hook 通过 `hooks/HookBridge` 适配层统一接入，单个功能初始化失败不会影响其他功能。
+- **相机防抖配置改用 LSPosed Remote Preferences**：通过 `XposedService` 远程偏好跨进程实时同步，取代已被新版框架废弃的 `XSharedPreferences` / `MODE_WORLD_READABLE`，微信 / QQ / 系统相机内修改即时生效。
+- 签名与包名保持不变，可直接覆盖安装 v1.7.0；升级后请在 LSPosed 中重新确认模块已启用并勾选作用域（`系统框架` / `系统界面` / `Moto 操作` / `相机` / `AI 出行` / `Moto 笔记`，微信可选），重启一次手机。
 ### v1.7.0
 - **全新极简白瓷「M」自适应图标（方案 C）**：纯白陶瓷微渐变底板 + 曜石黑几何圆角单字母「M」+ 蓝绿灵动光点，完整支持 Android Adaptive Icon 任意裁切形状与单色主题图标（`monochrome`）。
 - **Apple iOS 风格控制中心 UI 全面重塑**：

@@ -21,11 +21,11 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mario.myuienhance.hooks.PackageHook;
+import com.mario.myuienhance.hooks.HookCallback;
+import com.mario.myuienhance.hooks.HookBridge;
+import com.mario.myuienhance.hooks.HookReflection;
+import com.mario.myuienhance.hooks.PackageContext;
 
 /**
  * myui系统增强 - 系统框架 (android) FCM/HMS 推送增强 + 方案B去国行GMS + 防安全中心强杀
@@ -37,7 +37,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 4. 防摩托罗拉安全中心 (com.motorola.deviceguard) 误杀：Hook AMS.forceStopPackageInternalLocked 放行白名单应用
  * 5. 放行华为 HMS 推送免受 Moto 自启动拦截：Hook MotoBatteryCareServiceInternalImpl.isSelfStartAllowed
  */
-public final class FcmSystemHook implements IXposedHookLoadPackage {
+public final class FcmSystemHook implements PackageHook {
     private static final String TAG = "MYUIEnhance-FCM";
     private static final String GMS_PKG = "com.google.android.gms";
     private static final String HMS_CORE_PKG = "com.huawei.hwid";
@@ -79,7 +79,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     private static volatile String sLastHmsBypassInfo = "尚无记录";
 
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    public void install(PackageContext lpparam) {
         if (lpparam == null || !"android".equals(lpparam.packageName)) return;
         if (lpparam.processName != null && !"android".equals(lpparam.processName)) return;
 
@@ -90,7 +90,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
                 + " hmsBypass=" + sConfig.hmsSelfStartBypass
                 + " hb=" + sConfig.heartbeatEnabled + "(" + sConfig.heartbeatIntervalSec + "s)"
                 + " allow=" + sConfig.fcmAllowList.size());
-        XposedBridge.log(TAG + ": hooking android (system_server) — PlanB CN-GMS + FCM + HMS + Anti-DeviceGuard");
+        HookBridge.log(TAG + ": hooking android (system_server) — PlanB CN-GMS + FCM + HMS + Anti-DeviceGuard");
 
         hookRemoveCnGms(lpparam.classLoader);
         hookFcmBroadcastDelivery(lpparam.classLoader);
@@ -102,18 +102,18 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     // ==================== 1. 方案 B：纯 LSPosed 去除国行 cn.google.services ====================
     private void hookRemoveCnGms(ClassLoader cl) {
         try {
-            Class<?> scClass = XposedHelpers.findClass("com.android.server.SystemConfig", cl);
+            Class<?> scClass = HookReflection.findClass("com.android.server.SystemConfig", cl);
 
             // If SystemConfig singleton already exists, strip immediately
             try {
-                Object existing = XposedHelpers.getStaticObjectField(scClass, "sInstance");
+                Object existing = HookReflection.getStaticObjectField(scClass, "sInstance");
                 if (existing != null && sConfig.removeCnGms) {
                     stripFromSystemConfig(existing);
                 }
             } catch (Throwable ignored) {}
 
             // Intercept SystemConfig.addFeature(String, int) before feature is added
-            XposedHelpers.findAndHookMethod(scClass, "addFeature", String.class, int.class, new XC_MethodHook() {
+            HookReflection.findAndHookMethod(scClass, "addFeature", String.class, int.class, new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.removeCnGms) return;
@@ -127,7 +127,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
             });
 
             // Double-guard SystemConfig.getAvailableFeatures()
-            XposedHelpers.findAndHookMethod(scClass, "getAvailableFeatures", new XC_MethodHook() {
+            HookReflection.findAndHookMethod(scClass, "getAvailableFeatures", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (!sConfig.removeCnGms) return;
@@ -144,8 +144,8 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
 
         // Also guard PackageManagerService.hasSystemFeature & mAvailableFeatures
         try {
-            Class<?> pmsClass = XposedHelpers.findClass("com.android.server.pm.PackageManagerService", cl);
-            XposedBridge.hookAllMethods(pmsClass, "hasSystemFeature", new XC_MethodHook() {
+            Class<?> pmsClass = HookReflection.findClass("com.android.server.pm.PackageManagerService", cl);
+            HookBridge.hookAllMethods(pmsClass, "hasSystemFeature", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.removeCnGms) return;
@@ -159,12 +159,12 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
                 }
             });
 
-            XposedBridge.hookAllMethods(pmsClass, "systemReady", new XC_MethodHook() {
+            HookBridge.hookAllMethods(pmsClass, "systemReady", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.removeCnGms) return;
                     try {
-                        Object feats = XposedHelpers.getObjectField(param.thisObject, "mAvailableFeatures");
+                        Object feats = HookReflection.getObjectField(param.thisObject, "mAvailableFeatures");
                         if (feats instanceof Map) {
                             stripFeatureMap((Map<?, ?>) feats);
                         }
@@ -183,7 +183,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
 
     private static void stripFromSystemConfig(Object scObj) {
         try {
-            Object feats = XposedHelpers.getObjectField(scObj, "mAvailableFeatures");
+            Object feats = HookReflection.getObjectField(scObj, "mAvailableFeatures");
             if (feats instanceof Map) {
                 stripFeatureMap((Map<?, ?>) feats);
             }
@@ -207,8 +207,8 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     private void hookFcmBroadcastDelivery(ClassLoader cl) {
         boolean hooked = false;
         try {
-            Class<?> bcClass = XposedHelpers.findClass("com.android.server.am.BroadcastController", cl);
-            XposedBridge.hookAllMethods(bcClass, "broadcastIntentLockedTraced", new XC_MethodHook() {
+            Class<?> bcClass = HookReflection.findClass("com.android.server.am.BroadcastController", cl);
+            HookBridge.hookAllMethods(bcClass, "broadcastIntentLockedTraced", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     handleBroadcastIntercept(param.args);
@@ -222,8 +222,8 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
 
         if (!hooked) {
             try {
-                Class<?> amsClass = XposedHelpers.findClass("com.android.server.am.ActivityManagerService", cl);
-                XposedBridge.hookAllMethods(amsClass, "broadcastIntentLocked", new XC_MethodHook() {
+                Class<?> amsClass = HookReflection.findClass("com.android.server.am.ActivityManagerService", cl);
+                HookBridge.hookAllMethods(amsClass, "broadcastIntentLocked", new HookCallback() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         handleBroadcastIntercept(param.args);
@@ -321,17 +321,17 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
             Object bOpts = args[14];
             Class<?> boClass = Class.forName("android.app.BroadcastOptions");
             if (bOpts == null) {
-                bOpts = XposedHelpers.callStaticMethod(boClass, "makeBasic");
+                bOpts = HookReflection.callStaticMethod(boClass, "makeBasic");
                 args[14] = bOpts;
             }
             if (bOpts != null && boClass.isInstance(bOpts)) {
                 try {
-                    XposedHelpers.callMethod(bOpts, "setDeferralPolicy", DEFERRAL_POLICY_NONE);
+                    HookReflection.callMethod(bOpts, "setDeferralPolicy", DEFERRAL_POLICY_NONE);
                 } catch (Throwable ignored) {}
                 try {
-                    long curDur = (Long) XposedHelpers.callMethod(bOpts, "getTemporaryAppAllowlistDuration");
+                    long curDur = (Long) HookReflection.callMethod(bOpts, "getTemporaryAppAllowlistDuration");
                     if (curDur < 15000L) {
-                        XposedHelpers.callMethod(bOpts, "setTemporaryAppAllowlist",
+                        HookReflection.callMethod(bOpts, "setTemporaryAppAllowlist",
                                 15000L, TEMP_ALLOWLIST_FGS_ALLOWED, REASON_PUSH_MESSAGING, reasonTag);
                     }
                 } catch (Throwable ignored) {}
@@ -342,8 +342,8 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     // ==================== 3. 防摩托安全中心 (DeviceGuard) 强杀保护 ====================
     private void hookDeviceGuardForceStop(ClassLoader cl) {
         try {
-            Class<?> amsClass = XposedHelpers.findClass("com.android.server.am.ActivityManagerService", cl);
-            XposedBridge.hookAllMethods(amsClass, "forceStopPackageInternalLocked", new XC_MethodHook() {
+            Class<?> amsClass = HookReflection.findClass("com.android.server.am.ActivityManagerService", cl);
+            HookBridge.hookAllMethods(amsClass, "forceStopPackageInternalLocked", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.blockDeviceGuardKill) return;
@@ -384,9 +384,9 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     // ==================== 3.5 放行华为 HMS 推送免受 Moto 自启动拦截 ====================
     private void hookMotoHmsSelfStart(ClassLoader cl) {
         try {
-            Class<?> mbcsImpl = XposedHelpers.findClass(
+            Class<?> mbcsImpl = HookReflection.findClass(
                     "com.motorola.server.batterycare.MotoBatteryCareService$MotoBatteryCareServiceInternalImpl", cl);
-            XposedBridge.hookAllMethods(mbcsImpl, "isSelfStartAllowed", new XC_MethodHook() {
+            HookBridge.hookAllMethods(mbcsImpl, "isSelfStartAllowed", new HookCallback() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!sConfig.hmsSelfStartBypass) return;
@@ -443,13 +443,13 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
     // ==================== 4. AMS systemReady -> IPC 接收器 & 心跳定时保活 ====================
     private void hookAmsSystemReady(ClassLoader cl) {
         try {
-            Class<?> amsClass = XposedHelpers.findClass("com.android.server.am.ActivityManagerService", cl);
-            XposedBridge.hookAllMethods(amsClass, "systemReady", new XC_MethodHook() {
+            Class<?> amsClass = HookReflection.findClass("com.android.server.am.ActivityManagerService", cl);
+            HookBridge.hookAllMethods(amsClass, "systemReady", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (sReady) return;
                     try {
-                        Object ctxObj = XposedHelpers.getObjectField(param.thisObject, "mContext");
+                        Object ctxObj = HookReflection.getObjectField(param.thisObject, "mContext");
                         if (ctxObj instanceof Context) {
                             initSystemRuntime((Context) ctxObj);
                         }
@@ -599,7 +599,7 @@ public final class FcmSystemHook implements IXposedHookLoadPackage {
         try {
             UserHandle user0 = UserHandle.getUserHandleForUid(0);
             try {
-                XposedHelpers.callMethod(ctx, "sendBroadcastAsUser", intent, user0);
+                HookReflection.callMethod(ctx, "sendBroadcastAsUser", intent, user0);
             } catch (Throwable t) {
                 ctx.sendBroadcast(intent);
             }
