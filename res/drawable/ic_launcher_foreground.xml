@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 方案 C 极简白瓷：居中安全区几何圆角曜石黑 M（适配圆形/方形/超椭圆任意桌面裁切） -->
+    <path
+        android:pathData="M33,71 L33,40.5 C33,36.8 37.3,34.9 40.0,37.4 L54,51.2 L68.0,37.4 C70.7,34.9 75,36.8 75,40.5 L75,71"
+        android:fillColor="#00000000"
+        android:strokeWidth="9.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="33"
+                android:startY="35"
+                android:endX="75"
+                android:endY="72">
+                <item android:offset="0.0" android:color="#FF1E293B" />
+                <item android:offset="1.0" android:color="#FF090B10" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 谷底苹果蓝→翡翠绿灵动光点 -->
+    <path android:pathData="M54,63.2 A4.3,4.3 0 1,1 53.99,63.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="50"
+                android:startY="63"
+                android:endX="58"
+                android:endY="72">
+                <item android:offset="0.0" android:color="#FF0A84FF" />
+                <item android:offset="1.0" android:color="#FF34C759" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

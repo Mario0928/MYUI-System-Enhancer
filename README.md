@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.6.0`  
+> **当前版本**：`v1.7.0`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola moto g100 / XT2533-4（Android 16 / MYUI）
 
 ---
@@ -69,9 +69,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.6.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.7.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.6.0.apk
+adb install --user 0 -r myui系统增强-v1.7.0.apk
 ```
 > 若此前安装了独立测试版 **Moto三指下拉截屏**、**微信通话录音** 或 **相机防抖增强**，请在启用 `myui系统增强 v1.6.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
 
@@ -102,7 +102,7 @@ MYUI-System-Enhancer/
 └── src/
     ├── com/mario/myuienhance/
     │   ├── MainHook.java              # 九合一作用域分发入口
-    │   ├── MainActivity.java          # 九标签统一控制中心（3×3 网格）+ 顶栏检查更新
+    │   ├── MainActivity.java          # Apple iOS 风格控制中心（首页双列总览 + 二级 InsetGrouped 详情页）
     │   ├── UpdateChecker.java         # GitHub Releases 应用内版本检查
     │   ├── callrec/                   # 系统级微信通话双向录音引擎、存储与回放桥接
     │   ├── camera/                    # MotCamera5 实况照片动态解锁
@@ -111,13 +111,20 @@ MYUI-System-Enhancer/
     │   ├── island/                    # SystemUI 灵动岛引擎
     │   ├── notes/                     # Moto 笔记增强 Hook、.mntc 编解码与 2×2 待办小组件
     │   ├── screenshot/                # Moto 三指下拉截屏 + FLAG_SECURE 解除 + 开机静默唤醒 Moto 笔记
-    │   └── systemui/                  # 锁屏 PIN 输完自动确认解锁
+    │   ├── systemui/                  # 锁屏 PIN 输完自动确认解锁
+    │   └── ui/                        # Apple iOS 风格纯原生自绘控件库 (IosSwitch / IosSlider / IosIconBadge)
     └── com/xiaodi/tripsync/           # AI 出行行程同步桥接与解析引擎
 ```
 
 ---
 
 ## 更新日志
+
+### v1.7.0
+- **全新极简白瓷「M」自适应图标（方案 C）**：纯白陶瓷微渐变底板 + 曜石黑几何圆角单字母「M」+ 蓝绿灵动光点，完整支持 Android Adaptive Icon 任意裁切形状与单色主题图标（`monochrome`）。
+- **Apple iOS 风格控制中心 UI 全面重塑**：
+  - 首页重构为 **iOS 大标题 + 系统运行总览卡片 + 双列控制中心卡片网格**（相机防抖置顶通栏卡 + 其余 8 大模块双列卡片），卡片自带快捷开关可一键启停，点击卡片平滑推入二级 **iOS `InsetGrouped` 设置详情页**（带顶部 `‹ 首页` 导航栏与返回手势支持）。
+  - 全量引入纯原生自绘 iOS 控件套件（[IosUi.java](src/com/mario/myuienhance/ui/IosUi.java)）：苹果绿弹簧动画 `IosSwitch`、细轨白圆头 `IosSlider`、滑动胶囊分段器 `IosSegmented`、SF 风格矢量渐变圆角图标徽章 `IosIconBadge` 与 `0.5dp` 细分割线，浅色（`#F2F2F7` + 纯白卡片）与深色（`#000000` + `#1C1C1E` 卡片）自动跟随系统。
 
 ### v1.6.0
 - 新增 **通用五层相机防抖增强** 并集成至控制中心独立 **「防抖」** 标签页（升级为 **3×3 九宫格标签栏**）：

@@ -51,11 +51,11 @@ import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -75,6 +75,7 @@ import com.mario.myuienhance.notes.TodoWidgetProvider;
 import com.mario.myuienhance.screenshot.SwipeConfig;
 import com.mario.myuienhance.screenshot.SystemEnhanceConfig;
 import com.mario.myuienhance.systemui.PinUnlockHook;
+import com.mario.myuienhance.ui.IosUi;
 import com.xiaodi.tripsync.TripModel;
 
 import org.json.JSONObject;
@@ -97,15 +98,31 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.6.0";
+    private static final String VERSION = "1.7.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
     private static final int TAB_COUNT = 9;
+    private static final String[] MODULE_TITLES = new String[] {
+            "灵动岛", "锁屏直进", "实况相机", "行程同步", "Moto 笔记",
+            "推送增强", "截屏增强", "通话录音", "相机防抖"
+    };
     private static final String[] CAM_STAB_TARGET_PKGS = new String[] {
             "com.tencent.mm",
             "com.tencent.mobileqq",
             "com.eg.android.AlipayGphone",
             "com.motorola.camera5"
     };
+
+    private IosUi.IosTheme iosTheme;
+    private View homePage;
+    private LinearLayout detailContainer;
+    private TextView detailNavTitle;
+    private boolean inDetailView = false;
+    private TextView homeHealthTitle;
+    private TextView homeHealthSub;
+    private final IosUi.IosSwitch[] homeCardSwitches = new IosUi.IosSwitch[TAB_COUNT];
+    private final TextView[] homeCardSubs = new TextView[TAB_COUNT];
+    private LinearLayout pinLenRowContainer;
+    private LinearLayout camStabFsRowContainer;
 
     private IslandConfig islandConfig;
     private NotesConfig notesConfig;
@@ -157,7 +174,7 @@ public class MainActivity extends Activity {
     private final int[] pinLenValues = new int[] { 0, 4, 6, 8 };
 
     // TripSync tab refs
-    private Button syncButton;
+    private TextView syncButton;
     private TextView tripDaemonBadge;
 
     // Notes tab refs
@@ -278,6 +295,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        iosTheme = IosUi.IosTheme.from(this);
         islandConfig = IslandConfig.load(this);
         notesConfig = NotesConfig.load(this);
         fcmConfig = FcmConfig.loadApp(this);
@@ -290,10 +308,12 @@ public class MainActivity extends Activity {
         pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
         pinLengthMode = pinPrefs.getInt(PinUnlockHook.KEY_LENGTH_MODE, 0);
 
-        final LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.VERTICAL);
+        getWindow().getDecorView().setBackgroundColor(iosTheme.bg);
 
-        // Apply Android 15/16 edge-to-edge system bar & cutout insets so header and tabs are never occluded
+        final FrameLayout outer = new FrameLayout(this);
+        outer.setBackgroundColor(iosTheme.bg);
+
+        // Apply Android 15/16 edge-to-edge system bar & cutout insets cleanly
         outer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -308,89 +328,62 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Header + Tab bar
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(dp(18), dp(12), dp(18), dp(10));
+        // 1. Apple Control-Center / Shortcuts style Home Dashboard
+        homePage = buildHomeOverview();
+        outer.addView(homePage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        // 2. Detail Page Container (Sticky iOS NavBar + InsetGrouped Module Detail)
+        detailContainer = new LinearLayout(this);
+        detailContainer.setOrientation(LinearLayout.VERTICAL);
+        detailContainer.setBackgroundColor(iosTheme.bg);
+        detailContainer.setVisibility(View.GONE);
 
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setGravity(Gravity.CENTER_VERTICAL);
+        navBar.setBackgroundColor(iosTheme.navBg);
+        navBar.setPadding(dp(10), dp(10), dp(12), dp(10));
 
-        TextView appTitle = new TextView(this);
-        appTitle.setText("myui系统增强");
-        appTitle.setTextSize(22f);
-        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        titleCol.addView(appTitle);
-
-        TextView authorTag = new TextView(this);
-        authorTag.setText("v" + VERSION + " · 作者 Mario");
-        authorTag.setTextSize(11.5f);
-        authorTag.setAlpha(0.68f);
-        titleCol.addView(authorTag);
-        titleRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        checkUpdateBtn = new TextView(this);
-        checkUpdateBtn.setText("检查更新");
-        checkUpdateBtn.setTextSize(12f);
-        checkUpdateBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        checkUpdateBtn.setTextColor(0xFFFFFFFF);
-        checkUpdateBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
-        GradientDrawable upBg = new GradientDrawable();
-        upBg.setCornerRadius(dp(16));
-        upBg.setColor(0xFF0F766E);
-        checkUpdateBtn.setBackground(upBg);
-        checkUpdateBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { triggerUpdateCheck(false); }
+        TextView backBtn = new TextView(this);
+        backBtn.setText("‹ 首页");
+        backBtn.setTextColor(iosTheme.accent);
+        backBtn.setTextSize(15.5f);
+        backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backBtn.setPadding(dp(6), dp(6), dp(12), dp(6));
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { backToHome(); }
         });
-        titleRow.addView(checkUpdateBtn);
-        header.addView(titleRow);
+        navBar.addView(backBtn);
 
-        // 3x3 Segmented 9-tab bar (all 9 modules cleanly organized with generous tap targets)
-        LinearLayout tabWrap = new LinearLayout(this);
-        tabWrap.setOrientation(LinearLayout.VERTICAL);
-        tabWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
-        GradientDrawable tbBg = new GradientDrawable();
-        tbBg.setCornerRadius(dp(14));
-        tbBg.setColor(0x18808080);
-        tabWrap.setBackground(tbBg);
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.topMargin = dp(10);
+        detailNavTitle = new TextView(this);
+        detailNavTitle.setText("MYUI 增强");
+        detailNavTitle.setTextColor(iosTheme.fg);
+        detailNavTitle.setTextSize(16.5f);
+        detailNavTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        detailNavTitle.setGravity(Gravity.CENTER);
+        navBar.addView(detailNavTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String[] names = new String[] { "灵动岛", "锁屏", "实况", "行程", "笔记", "推送", "截屏", "录音", "防抖" };
-        for (int rowIdx = 0; rowIdx < 3; rowIdx++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            if (rowIdx > 0) {
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.topMargin = dp(3);
-                tabWrap.addView(row, rlp);
-            } else {
-                tabWrap.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView refreshBtn = new TextView(this);
+        refreshBtn.setText("刷新");
+        refreshBtn.setTextColor(iosTheme.accent);
+        refreshBtn.setTextSize(14f);
+        refreshBtn.setPadding(dp(12), dp(6), dp(6), dp(6));
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                selectTab(activeTab);
+                Toast.makeText(MainActivity.this, "已刷新状态", Toast.LENGTH_SHORT).show();
             }
-            for (int col = 0; col < 3; col++) {
-                final int idx = rowIdx * 3 + col;
-                TextView tv = new TextView(this);
-                tv.setText(names[idx]);
-                tv.setTextSize(12.2f);
-                tv.setSingleLine(true);
-                tv.setTypeface(Typeface.DEFAULT_BOLD);
-                tv.setGravity(Gravity.CENTER);
-                tv.setPadding(dp(2), dp(7), dp(2), dp(7));
-                tv.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { selectTab(idx); }
-                });
-                tabBtns[idx] = tv;
-                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            }
-        }
-        header.addView(tabWrap, tbLp);
-        outer.addView(header);
+        });
+        navBar.addView(refreshBtn);
+        detailContainer.addView(navBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Content container
+        View navSep = new View(this);
+        navSep.setBackgroundColor(iosTheme.sep);
+        detailContainer.addView(navSep, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f))));
+
         FrameLayout contentFrame = new FrameLayout(this);
         tabPages[0] = buildIslandTab();
         tabPages[1] = buildLockscreenTab();
@@ -402,17 +395,26 @@ public class MainActivity extends Activity {
         tabPages[7] = buildCallRecTab();
         tabPages[8] = buildCamStabTab();
         for (View p : tabPages) {
-            contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            contentFrame.addView(p, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        outer.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        detailContainer.addView(contentFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        outer.addView(detailContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(outer);
         outer.requestApplyInsets();
         applySystemBarAppearance();
-        int initTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
-        if (initTab < 0 || initTab >= TAB_COUNT) initTab = 0;
-        selectTab(initTab);
         registerPongReceiver();
+        syncHomeCardsUi();
+
+        if (getIntent() != null && getIntent().hasExtra("open_tab")) {
+            int initTab = getIntent().getIntExtra("open_tab", 0);
+            if (initTab >= 0 && initTab < TAB_COUNT) {
+                openDetailPage(initTab, false);
+            }
+        }
         triggerUpdateCheck(true);
     }
 
@@ -422,8 +424,443 @@ public class MainActivity extends Activity {
         setIntent(intent);
         if (intent != null && intent.hasExtra("open_tab")) {
             int t = intent.getIntExtra("open_tab", 0);
-            if (t >= 0 && t < TAB_COUNT) selectTab(t);
+            if (t >= 0 && t < TAB_COUNT) openDetailPage(t, true);
         }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (inDetailView) {
+            backToHome();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    private View buildHomeOverview() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(12), dp(16), dp(30));
+        scroll.addView(root);
+
+        // iOS Large Title Row with Plan C Ceramic M Icon
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.bottomMargin = dp(14);
+
+        ImageView logoIv = new ImageView(this);
+        logoIv.setImageResource(R.drawable.ic_launcher);
+        logoIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoIv.setElevation(dp(2));
+        LinearLayout.LayoutParams lgLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        lgLp.rightMargin = dp(11);
+        titleRow.addView(logoIv, lgLp);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView appTitle = new TextView(this);
+        appTitle.setText("MYUI 增强");
+        appTitle.setTextColor(iosTheme.fg);
+        appTitle.setTextSize(25f);
+        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(appTitle);
+
+        TextView authorTag = new TextView(this);
+        authorTag.setText("v" + VERSION + " · 作者 Mario");
+        authorTag.setTextColor(iosTheme.sub);
+        authorTag.setTextSize(12f);
+        titleCol.addView(authorTag);
+        titleRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        checkUpdateBtn = new TextView(this);
+        checkUpdateBtn.setText("检查更新");
+        checkUpdateBtn.setTextSize(12.5f);
+        checkUpdateBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        checkUpdateBtn.setPadding(dp(13), dp(8), dp(13), dp(8));
+        checkUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { triggerUpdateCheck(false); }
+        });
+        refreshUpdateBtnStyle();
+        titleRow.addView(checkUpdateBtn);
+        root.addView(titleRow, trLp);
+
+        // Apple Health-style Live Status Banner
+        LinearLayout healthCard = IosUi.makeIosCard(this, iosTheme);
+        healthCard.setOrientation(LinearLayout.HORIZONTAL);
+        healthCard.setGravity(Gravity.CENTER_VERTICAL);
+        healthCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+        healthCard.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pingAllHooksForHome();
+                Toast.makeText(MainActivity.this, "正在刷新所有模块在线状态…", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        IosUi.IosIconBadge checkBadge = new IosUi.IosIconBadge(this, IosUi.ICON_CHECK, 0xFF34D399, 0xFF16A34A, 38);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        cbLp.rightMargin = dp(12);
+        healthCard.addView(checkBadge, cbLp);
+
+        LinearLayout hCol = new LinearLayout(this);
+        hCol.setOrientation(LinearLayout.VERTICAL);
+        homeHealthTitle = new TextView(this);
+        homeHealthTitle.setText("LSPosed 系统增强运行中");
+        homeHealthTitle.setTextColor(iosTheme.fg);
+        homeHealthTitle.setTextSize(14.5f);
+        homeHealthTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hCol.addView(homeHealthTitle);
+
+        homeHealthSub = new TextView(this);
+        homeHealthSub.setText("9 / 9 项模块就绪 · 点此刷新状态");
+        homeHealthSub.setTextColor(iosTheme.sub);
+        homeHealthSub.setTextSize(12f);
+        LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsLp.topMargin = dp(2);
+        hCol.addView(homeHealthSub, hsLp);
+        healthCard.addView(hCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(iosTheme.green);
+        dot.setBackground(dotBg);
+        healthCard.addView(dot, new LinearLayout.LayoutParams(dp(9), dp(9)));
+        root.addView(healthCard);
+
+        // Section Label Row
+        LinearLayout secRow = new LinearLayout(this);
+        secRow.setOrientation(LinearLayout.HORIZONTAL);
+        secRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(4);
+        srLp.bottomMargin = dp(8);
+        srLp.leftMargin = dp(4);
+        srLp.rightMargin = dp(4);
+        TextView secL = new TextView(this);
+        secL.setText("核心增强模块");
+        secL.setTextColor(iosTheme.sub);
+        secL.setTextSize(12.5f);
+        secL.setTypeface(Typeface.DEFAULT_BOLD);
+        secRow.addView(secL, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView secR = new TextView(this);
+        secR.setText("点卡片进设置 · 点开关启停");
+        secR.setTextColor(iosTheme.muted);
+        secR.setTextSize(11.5f);
+        secRow.addView(secR);
+        root.addView(secRow, srLp);
+
+        // Featured Full-width Card: 相机防抖 (idx=8)
+        root.addView(buildHomeFeaturedCard(8, "相机防抖", "五层防抖 · 微信全版本通用",
+                IosUi.ICON_CAMSTAB, 0xFF38BDF8, 0xFF0284C7, stabConfig.enabled,
+                new IosUi.IosSwitch.OnCheckedListener() {
+                    @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                        stabConfig.enabled = v;
+                        pushCamStabConfig();
+                        syncHomeCardsUi();
+                    }
+                }));
+
+        // 2-Column Apple Control-Center Grid (4 rows x 2 cols = 8 cards)
+        root.addView(makeHomeGridRow(
+                buildHomeGridCard(0, "灵动岛", "挖孔胶囊 · 120Hz", IosUi.ICON_ISLAND, 0xFF818CF8, 0xFF4F46E5,
+                        true, islandConfig.enabled, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                islandConfig.enabled = v;
+                                pushIslandConfig();
+                                syncHomeCardsUi();
+                            }
+                        }),
+                buildHomeGridCard(1, "锁屏直进", "4位 PIN 免确认", IosUi.ICON_PIN, 0xFFFBBF24, 0xFFF97316,
+                        true, pinAutoEnabled, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                pinAutoEnabled = v;
+                                pushPinConfig();
+                                syncHomeCardsUi();
+                            }
+                        })
+        ));
+
+        root.addView(makeHomeGridRow(
+                buildHomeGridCard(2, "实况相机", "动态照片 · 全焦段", IosUi.ICON_LIVECAM, 0xFFFB7185, 0xFFE11D48,
+                        true, camPrefs.getBoolean("live_photo_enabled", true), new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                pushCameraConfig(v, camPrefs.getInt("pre_capture_ds", 15), camPrefs.getInt("post_capture_ds", 15));
+                                syncHomeCardsUi();
+                            }
+                        }),
+                buildHomeGridCard(3, "行程同步", "12306 / 航旅纵横", IosUi.ICON_TRIP, 0xFF34D399, 0xFF059669,
+                        false, true, null)
+        ));
+
+        root.addView(makeHomeGridRow(
+                buildHomeGridCard(4, "Moto 笔记", "开机唤醒 · 2×2待办", IosUi.ICON_NOTES, 0xFFFACC15, 0xFFCA8A04,
+                        true, sysEnhanceConfig.autoWakeNotesOnBoot, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                sysEnhanceConfig.autoWakeNotesOnBoot = v;
+                                pushSysEnhanceConfig();
+                                syncHomeCardsUi();
+                            }
+                        }),
+                buildHomeGridCard(5, "推送增强", "FCM + HMS 秒推", IosUi.ICON_PUSH, 0xFF22D3EE, 0xFF0891B2,
+                        true, fcmConfig.fcmEnabled, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                fcmConfig.fcmEnabled = v;
+                                pushFcmConfig();
+                                syncHomeCardsUi();
+                            }
+                        })
+        ));
+
+        root.addView(makeHomeGridRow(
+                buildHomeGridCard(6, "截屏增强", "三指下拉 · 去黑屏", IosUi.ICON_SHOT, 0xFF6366F1, 0xFF4338CA,
+                        true, swipeConfig.enabled, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                swipeConfig.enabled = v;
+                                pushSwipeConfig();
+                                syncHomeCardsUi();
+                            }
+                        }),
+                buildHomeGridCard(7, "通话录音", "系统级双向 · 零注入", IosUi.ICON_CALLREC, 0xFFF87171, 0xFFDC2626,
+                        true, callRecConfig.enabled, new IosUi.IosSwitch.OnCheckedListener() {
+                            @Override public void onCheckedChanged(IosUi.IosSwitch sw, boolean v) {
+                                callRecConfig.enabled = v;
+                                saveAndSyncCallRec();
+                                syncHomeCardsUi();
+                            }
+                        })
+        ));
+
+        return scroll;
+    }
+
+    private LinearLayout buildHomeFeaturedCard(final int idx, String title, String sub,
+                                               int iconType, int cStart, int cEnd,
+                                               boolean checked, IosUi.IosSwitch.OnCheckedListener toggleListener) {
+        LinearLayout card = IosUi.makeIosCard(this, iosTheme);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openDetailPage(idx, true); }
+        });
+
+        IosUi.IosIconBadge badge = new IosUi.IosIconBadge(this, iconType, cStart, cEnd, 42);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        bLp.rightMargin = dp(12);
+        card.addView(badge, bLp);
+
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout topLine = new LinearLayout(this);
+        topLine.setOrientation(LinearLayout.HORIZONTAL);
+        topLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tTv = new TextView(this);
+        tTv.setText(title);
+        tTv.setTextColor(iosTheme.fg);
+        tTv.setTextSize(15.5f);
+        tTv.setTypeface(Typeface.DEFAULT_BOLD);
+        topLine.addView(tTv);
+
+        TextView newPill = new TextView(this);
+        newPill.setText("NEW");
+        newPill.setTextColor(0xFFFFFFFF);
+        newPill.setTextSize(9.5f);
+        newPill.setTypeface(Typeface.DEFAULT_BOLD);
+        newPill.setPadding(dp(6), dp(2), dp(6), dp(2));
+        GradientDrawable nBg = new GradientDrawable();
+        nBg.setCornerRadius(dp(8));
+        nBg.setColor(iosTheme.accent);
+        newPill.setBackground(nBg);
+        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        npLp.leftMargin = dp(7);
+        topLine.addView(newPill, npLp);
+        copy.addView(topLine);
+
+        TextView sTv = new TextView(this);
+        sTv.setText(sub);
+        sTv.setTextColor(iosTheme.sub);
+        sTv.setTextSize(12f);
+        sTv.setSingleLine(true);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        copy.addView(sTv, sLp);
+        homeCardSubs[idx] = sTv;
+        card.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        IosUi.IosSwitch sw = new IosUi.IosSwitch(this, iosTheme, false);
+        sw.setCheckedSilent(checked);
+        sw.setOnCheckedListener(toggleListener);
+        homeCardSwitches[idx] = sw;
+        card.addView(sw);
+        return card;
+    }
+
+    private LinearLayout buildHomeGridCard(final int idx, String title, String sub,
+                                           int iconType, int cStart, int cEnd,
+                                           boolean hasSwitch, boolean checked,
+                                           IosUi.IosSwitch.OnCheckedListener toggleListener) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(13), dp(13), dp(13), dp(13));
+        card.setBackground(IosUi.cardDrawable(this, iosTheme, iosTheme.card, 18f));
+        if (!iosTheme.dark) card.setElevation(dp(1.5f));
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openDetailPage(idx, true); }
+        });
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        IosUi.IosIconBadge icon = new IosUi.IosIconBadge(this, iconType, cStart, cEnd, 36);
+        top.addView(icon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        if (hasSwitch) {
+            IosUi.IosSwitch sw = new IosUi.IosSwitch(this, iosTheme, true);
+            sw.setCheckedSilent(checked);
+            sw.setOnCheckedListener(toggleListener);
+            homeCardSwitches[idx] = sw;
+            top.addView(sw);
+        } else {
+            TextView arrow = new TextView(this);
+            arrow.setText("›");
+            arrow.setTextColor(iosTheme.muted);
+            arrow.setTextSize(20f);
+            arrow.setPadding(dp(4), 0, dp(2), 0);
+            top.addView(arrow);
+        }
+        card.addView(top);
+
+        TextView tTv = new TextView(this);
+        tTv.setText(title);
+        tTv.setTextColor(iosTheme.fg);
+        tTv.setTextSize(14.5f);
+        tTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(11);
+        card.addView(tTv, tLp);
+
+        TextView sTv = new TextView(this);
+        sTv.setText(sub);
+        sTv.setTextColor(iosTheme.sub);
+        sTv.setTextSize(11.5f);
+        sTv.setSingleLine(true);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        card.addView(sTv, sLp);
+        homeCardSubs[idx] = sTv;
+        return card;
+    }
+
+    private LinearLayout makeHomeGridRow(View left, View right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(10);
+        row.setLayoutParams(rlp);
+
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        llp.rightMargin = dp(5);
+        row.addView(left, llp);
+
+        LinearLayout.LayoutParams rrlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rrlp.leftMargin = dp(5);
+        row.addView(right, rrlp);
+        return row;
+    }
+
+    private void openDetailPage(int idx, boolean animate) {
+        if (idx < 0 || idx >= TAB_COUNT) return;
+        inDetailView = true;
+        if (detailNavTitle != null) detailNavTitle.setText(MODULE_TITLES[idx]);
+        selectTab(idx);
+        detailContainer.setVisibility(View.VISIBLE);
+        if (animate) {
+            detailContainer.setTranslationX(dp(56));
+            detailContainer.setAlpha(0f);
+            detailContainer.animate().translationX(0f).alpha(1f).setDuration(200L).start();
+        } else {
+            detailContainer.setTranslationX(0f);
+            detailContainer.setAlpha(1f);
+        }
+    }
+
+    private void backToHome() {
+        inDetailView = false;
+        stopCamStabGyroPreview();
+        syncHomeCardsUi();
+        detailContainer.animate().translationX(dp(48)).alpha(0f).setDuration(160L)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (!inDetailView) {
+                            detailContainer.setVisibility(View.GONE);
+                            detailContainer.setTranslationX(0f);
+                            detailContainer.setAlpha(1f);
+                        }
+                    }
+                }).start();
+    }
+
+    private void syncHomeCardsUi() {
+        boolean liveCamOn = camPrefs.getBoolean("live_photo_enabled", true);
+        boolean[] states = new boolean[] {
+                islandConfig.enabled, pinAutoEnabled, liveCamOn, true,
+                sysEnhanceConfig.autoWakeNotesOnBoot, fcmConfig.fcmEnabled,
+                swipeConfig.enabled, callRecConfig.enabled, stabConfig.enabled
+        };
+        String[] activeDescs = new String[] {
+                islandActive ? "已激活 · 挖孔胶囊" : "挖孔胶囊 · 120Hz",
+                pinHookActive ? "已激活 · 免按确认键" : "4位 PIN 免确认",
+                "动态照片 · 全焦段",
+                "12306 / 航旅纵横",
+                notesHookActive ? "已连接 · 2×2 待办" : "开机唤醒 · 2×2待办",
+                fcmHookActive ? "已激活 · FCM + HMS" : "FCM + HMS 秒推",
+                swipeHookActive ? "已激活 · 三指+去黑屏" : "三指下拉 · 去黑屏",
+                callRecHookActive ? "已激活 · 系统级内录" : "系统级双向 · 零注入",
+                "五层防抖 · 微信全版本通用"
+        };
+        int onCount = 0;
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (states[i]) onCount++;
+            if (homeCardSwitches[i] != null) homeCardSwitches[i].setCheckedSilent(states[i]);
+            if (homeCardSubs[i] != null) {
+                homeCardSubs[i].setText(states[i] ? activeDescs[i] : "已关闭");
+            }
+        }
+        int onlineScopes = 0;
+        if (islandActive || pinHookActive) onlineScopes++;
+        if (fcmHookActive || sysEnhanceHookActive || callRecHookActive) onlineScopes++;
+        if (swipeHookActive) onlineScopes++;
+        if (notesHookActive) onlineScopes++;
+        if (homeHealthSub != null) {
+            homeHealthSub.setText(onCount + " / " + TAB_COUNT + " 项功能已启用"
+                    + (onlineScopes > 0 ? (" · " + onlineScopes + " 组系统作用域在线") : " · 点此检测在线状态"));
+        }
+    }
+
+    private void pingAllHooksForHome() {
+        pingSystemUI();
+        pingPinHook();
+        pingNotesHook();
+        pingFcmHook();
+        pingSwipeHook();
+        pingSysEnhanceHook();
+        sendCallRecCmd(CallRecConfig.CMD_PING, false);
+        checkTripDaemonAsync();
     }
 
     private void triggerUpdateCheck(final boolean silent) {
@@ -451,13 +888,17 @@ public class MainActivity extends Activity {
     private void refreshUpdateBtnStyle() {
         if (checkUpdateBtn == null) return;
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(18));
         if (cachedReleaseInfo != null && cachedReleaseInfo.hasUpdate) {
             checkUpdateBtn.setText("有新版 " + cachedReleaseInfo.latestTag + " ●");
-            bg.setColor(0xFFD97706);
+            checkUpdateBtn.setTextColor(0xFFFFFFFF);
+            bg.setColor(iosTheme.orange);
         } else {
             checkUpdateBtn.setText("检查更新");
-            bg.setColor(0xFF0F766E);
+            checkUpdateBtn.setTextColor(iosTheme.accent);
+            bg.setColor(iosTheme.card);
+            bg.setStroke(Math.max(1, dp(0.5f)), iosTheme.stroke);
+            if (!iosTheme.dark) checkUpdateBtn.setElevation(dp(1.5f));
         }
         checkUpdateBtn.setBackground(bg);
     }
@@ -546,12 +987,7 @@ public class MainActivity extends Activity {
         activeTab = idx;
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean sel = (i == idx);
-            tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(11));
-            bg.setColor(sel ? 0xFF0F766E : 0x00000000);
-            tabBtns[i].setBackground(bg);
-            tabBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xAA888888);
+            if (tabPages[i] != null) tabPages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
         }
         if (idx == 0) pingSystemUI();
         if (idx == 1) pingPinHook();
@@ -574,7 +1010,7 @@ public class MainActivity extends Activity {
             sendCallRecCmd(CallRecConfig.CMD_PING, false);
             refreshCallRecList();
         }
-        if (idx == 8) {
+        if (idx == 8 && inDetailView) {
             startCamStabGyroPreview();
             probeCamStabHardware();
             pingCamStabTargets();
@@ -693,19 +1129,17 @@ public class MainActivity extends Activity {
             public void onSlide(int val) { islandConfig.popupDurationSec = val; pushIslandConfig(); }
         });
 
-        Button resetBtn = new Button(this);
-        resetBtn.setText("恢复摩托罗拉挖孔推荐默认值");
-        resetBtn.setAllCaps(false);
-        resetBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                islandConfig = new IslandConfig();
-                pushIslandConfig();
-                recreate();
-            }
-        });
+        TextView resetBtn = IosUi.makePillBtn(this, "恢复摩托罗拉挖孔推荐默认值",
+                iosTheme.pillSecondaryBg, iosTheme.accent, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        islandConfig = new IslandConfig();
+                        pushIslandConfig();
+                        recreate();
+                    }
+                });
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(8);
+        rlp.topMargin = dp(10);
         geoCard.addView(resetBtn, rlp);
         root.addView(geoCard);
 
@@ -757,20 +1191,18 @@ public class MainActivity extends Activity {
         ltLp.bottomMargin = dp(8);
         cfgCard.addView(lenTitle, ltLp);
 
-        LinearLayout lenRow = new LinearLayout(this);
-        lenRow.setOrientation(LinearLayout.HORIZONTAL);
+        pinLenRowContainer = new LinearLayout(this);
+        pinLenRowContainer.setOrientation(LinearLayout.HORIZONTAL);
         String[] labels = new String[] { "自动(4位)", "固定 4 位", "固定 6 位", "固定 8 位" };
         for (int i = 0; i < 4; i++) {
             final int val = pinLenValues[i];
             TextView btn = new TextView(this);
             btn.setText(labels[i]);
-            btn.setTextSize(12f);
+            btn.setTextSize(12.2f);
             btn.setTypeface(Typeface.DEFAULT_BOLD);
             btn.setGravity(Gravity.CENTER);
-            btn.setPadding(dp(4), dp(9), dp(4), dp(9));
+            btn.setPadding(dp(4), dp(8), dp(4), dp(8));
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            blp.leftMargin = dp(3);
-            blp.rightMargin = dp(3);
             btn.setLayoutParams(blp);
             btn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -781,9 +1213,9 @@ public class MainActivity extends Activity {
                 }
             });
             pinLenBtns[i] = btn;
-            lenRow.addView(btn);
+            pinLenRowContainer.addView(btn);
         }
-        cfgCard.addView(lenRow);
+        cfgCard.addView(pinLenRowContainer);
         updatePinLenButtonsUi();
         root.addView(cfgCard);
 
@@ -800,14 +1232,12 @@ public class MainActivity extends Activity {
     }
 
     private void updatePinLenButtonsUi() {
+        int selIdx = 0;
         for (int i = 0; i < 4; i++) {
-            if (pinLenBtns[i] == null) continue;
-            boolean sel = (pinLenValues[i] == pinLengthMode);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            bg.setColor(sel ? 0xFF0F766E : 0x22808080);
-            pinLenBtns[i].setBackground(bg);
-            pinLenBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xCC9CA3AF);
+            if (pinLenValues[i] == pinLengthMode) selIdx = i;
+        }
+        if (pinLenRowContainer != null) {
+            IosUi.styleSegmentedRow(this, iosTheme, pinLenRowContainer, pinLenBtns, selIdx);
         }
     }
 
@@ -836,10 +1266,7 @@ public class MainActivity extends Activity {
         hsLp.topMargin = dp(6);
         hero.addView(hSub, hsLp);
 
-        Button openCam = new Button(this);
-        openCam.setText("打开系统相机验证");
-        openCam.setAllCaps(false);
-        openCam.setOnClickListener(new View.OnClickListener() {
+        TextView openCam = IosUi.makePillBtn(this, "打开系统相机验证", 0xFFFFFFFF, 0xFF1C4E80, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 try {
@@ -928,20 +1355,10 @@ public class MainActivity extends Activity {
         dmLp.topMargin = dp(4);
         hero.addView(tripDaemonBadge, dmLp);
 
-        syncButton = new Button(this);
-        syncButton.setText("立即同步到 AI 出行");
-        syncButton.setTextColor(0xFF173A36);
-        syncButton.setTextSize(15f);
-        syncButton.setTypeface(Typeface.DEFAULT_BOLD);
-        syncButton.setAllCaps(false);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setCornerRadius(dp(12));
-        btnBg.setColor(0xFFC4EED8);
-        syncButton.setBackground(btnBg);
-        syncButton.setOnClickListener(new View.OnClickListener() {
+        syncButton = IosUi.makePillBtn(this, "立即同步到 AI 出行", 0xFFFFFFFF, 0xFF0F6B54, new View.OnClickListener() {
             @Override public void onClick(View v) { runTripSyncOnce(status); }
         });
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sbLp.topMargin = dp(14);
         hero.addView(syncButton, sbLp);
         root.addView(hero);
@@ -949,28 +1366,22 @@ public class MainActivity extends Activity {
         root.addView(makeSectionHeader("行程来源"));
         LinearLayout srcCard = makeCard(0x14808080);
         addTripSourceRow(srcCard, "铁", "铁路 12306", "刷新「本人车票」后自动同步车次、座位与席别；发车前 6 小时每 15 分钟自动复查检票口。", 0x3326654F, 0xFF34D399);
-        View divider = new View(this);
-        divider.setBackgroundColor(0x22808080);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dlp.topMargin = dp(8);
-        dlp.bottomMargin = dp(8);
-        srcCard.addView(divider, dlp);
+        srcCard.addView(IosUi.makeHairline(this, iosTheme, 52));
         addTripSourceRow(srcCard, "航", "航旅纵横", "刷新「行程」后自动同步航班号、起降时间与机场航站楼信息。", 0x33355D87, 0xFF60A5FA);
         root.addView(srcCard);
 
-        Button help = new Button(this);
-        help.setText("行程同步说明 · 内核 v" + TripModel.VERSION);
-        help.setAllCaps(false);
-        help.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("启用行程同步")
-                        .setMessage("1. 在 LSPosed 中启用「myui系统增强」，确保作用域已勾选「AI 出行 (com.motorola.cn.smartservice)」；\n2. 后台自动同步依赖 /data/adb/tripsync 守护进程与 KernelSU Root 权限；\n3. 手动点击「立即同步」需在 KernelSU 中授予本应用 Root 权限。")
-                        .setPositiveButton("知道了", null)
-                        .show();
-            }
-        });
+        TextView help = IosUi.makePillBtn(this, "行程同步说明 · 内核 v" + TripModel.VERSION,
+                iosTheme.card, iosTheme.accent, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("启用行程同步")
+                                .setMessage("1. 在 LSPosed 中启用「myui系统增强」，确保作用域已勾选「AI 出行 (com.motorola.cn.smartservice)」；\n2. 后台自动同步依赖 /data/adb/tripsync 守护进程与 KernelSU Root 权限；\n3. 手动点击「立即同步」需在 KernelSU 中授予本应用 Root 权限。")
+                                .setPositiveButton("知道了", null)
+                                .show();
+                    }
+                });
+        help.setBackground(IosUi.cardDrawable(this, iosTheme, iosTheme.card, 14f));
         root.addView(help);
 
         return scroll;
@@ -2355,10 +2766,10 @@ public class MainActivity extends Activity {
 
                 row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                Switch sw = new Switch(this);
-                sw.setChecked(fcmConfig.fcmAllowList.contains(app.pkg));
-                sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-                    @Override public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                IosUi.IosSwitch sw = new IosUi.IosSwitch(this, iosTheme, true);
+                sw.setCheckedSilent(fcmConfig.fcmAllowList.contains(app.pkg));
+                sw.setOnCheckedListener(new IosUi.IosSwitch.OnCheckedListener() {
+                    @Override public void onCheckedChanged(IosUi.IosSwitch b, boolean isChecked) {
                         if (isChecked) fcmConfig.fcmAllowList.add(app.pkg);
                         else fcmConfig.fcmAllowList.remove(app.pkg);
                         pushFcmConfig();
@@ -2909,12 +3320,12 @@ public class MainActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setCornerRadius(dp(10));
         if (sel) {
-            d.setColor(0xFF0F766E);
+            d.setColor(iosTheme.accent);
             tv.setTextColor(0xFFFFFFFF);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
         } else {
-            d.setColor(0x22808080);
-            tv.setTextColor(0xBB888888);
+            d.setColor(iosTheme.segBg);
+            tv.setTextColor(iosTheme.sub);
             tv.setTypeface(Typeface.DEFAULT);
         }
         tv.setBackground(d);
@@ -3221,12 +3632,13 @@ public class MainActivity extends Activity {
         refreshTodoPreview();
         refreshFcmListsSummary();
         refreshCallRecList();
-        if (activeTab == 3) checkTripDaemonAsync();
-        if (activeTab == 8) {
+        if (inDetailView && activeTab == 3) checkTripDaemonAsync();
+        if (inDetailView && activeTab == 8) {
             startCamStabGyroPreview();
             probeCamStabHardware();
             pingCamStabTargets();
         }
+        syncHomeCardsUi();
     }
 
     @Override
@@ -3308,6 +3720,7 @@ public class MainActivity extends Activity {
                 } else if (StabConfig.ACTION_PONG.equals(act)) {
                     onCamStabPong(intent);
                 }
+                syncHomeCardsUi();
             }
         };
         IntentFilter f = new IntentFilter();
@@ -3465,12 +3878,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         brLp.topMargin = dp(10);
-        btnRow.addView(makeActionBtn("打开实时防抖对比测试台", 0xFF0284C7, new View.OnClickListener() {
+        btnRow.addView(makeActionBtn("实时防抖测试台", iosTheme.accent, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, CameraTestActivity.class));
             }
         }));
-        btnRow.addView(makeActionBtn("刷新应用遥测", 0xFF1E293B, new View.OnClickListener() {
+        btnRow.addView(makeActionBtn("刷新应用遥测", 0x33FFFFFF, new View.OnClickListener() {
             @Override public void onClick(View v) { pingCamStabTargets(); }
         }));
         camStabStatusCard.addView(btnRow, brLp);
@@ -3524,8 +3937,8 @@ public class MainActivity extends Activity {
         fslp.bottomMargin = dp(6);
         halCard.addView(camStabFastShutterValTv, fslp);
 
-        LinearLayout fsRow = new LinearLayout(this);
-        fsRow.setOrientation(LinearLayout.HORIZONTAL);
+        camStabFsRowContainer = new LinearLayout(this);
+        camStabFsRowContainer.setOrientation(LinearLayout.HORIZONTAL);
         String[] fsLabels = new String[] { "关闭", "稳健(推荐)", "强力高速" };
         for (int i = 0; i < 3; i++) {
             final int mode = i;
@@ -3534,9 +3947,8 @@ public class MainActivity extends Activity {
             b.setTextSize(12.2f);
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setGravity(Gravity.CENTER);
-            b.setPadding(dp(6), dp(9), dp(6), dp(9));
+            b.setPadding(dp(6), dp(8), dp(6), dp(8));
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) blp.leftMargin = dp(6);
             b.setLayoutParams(blp);
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -3546,9 +3958,9 @@ public class MainActivity extends Activity {
                 }
             });
             camStabFsBtns[i] = b;
-            fsRow.addView(b);
+            camStabFsRowContainer.addView(b);
         }
-        halCard.addView(fsRow);
+        halCard.addView(camStabFsRowContainer);
         updateCamStabFsBtnsUi();
         root.addView(halCard);
 
@@ -3621,14 +4033,8 @@ public class MainActivity extends Activity {
         if (camStabFastShutterValTv != null) {
             camStabFastShutterValTv.setText("防糊高速快门策略：" + StabConfig.fastShutterLabel(stabConfig.fastShutterMode));
         }
-        for (int i = 0; i < 3; i++) {
-            if (camStabFsBtns[i] == null) continue;
-            boolean sel = (i == stabConfig.fastShutterMode);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            bg.setColor(sel ? 0xFF0F766E : 0x22808080);
-            camStabFsBtns[i].setBackground(bg);
-            camStabFsBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xCC9CA3AF);
+        if (camStabFsRowContainer != null) {
+            IosUi.styleSegmentedRow(this, iosTheme, camStabFsRowContainer, camStabFsBtns, stabConfig.fastShutterMode);
         }
     }
 
@@ -3682,8 +4088,8 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(xprefsOk ? 0xFF064E3B : 0xFF1E3A5F);
+        bg.setCornerRadius(dp(20));
+        bg.setColor(xprefsOk ? 0xFF0B6E4F : 0xFF1C4E80);
         if (camStabStatusCard != null) camStabStatusCard.setBackground(bg);
 
         camStabStatusTitle.setText(xprefsOk
@@ -3748,17 +4154,30 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ==================== UI Helpers ====================
+    // ==================== Apple iOS UI Helpers ====================
     private LinearLayout makeCard(int color) {
+        if (color == 0x14808080) {
+            return IosUi.makeIosCard(this, iosTheme);
+        }
+        // Calibrate legacy dark hero colors into crisp Apple-grade Hero Cards
+        int refined = color;
+        if (color == 0xFF1F2937) refined = iosTheme.dark ? 0xFF1C1C1E : 0xFF1E293B;
+        else if (color == 0xFF1E3A5F) refined = 0xFF1C4E80;
+        else if (color == 0xFF173A36) refined = 0xFF0F6B54;
+        else if (color == 0xFF112338) refined = 0xFF163C6B;
+
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setPadding(dp(14), dp(12), dp(14), dp(12));
+        ll.setPadding(dp(16), dp(15), dp(16), dp(15));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(color);
+        bg.setCornerRadius(dp(20));
+        bg.setColor(refined);
+        bg.setStroke(Math.max(1, dp(0.5f)), 0x22FFFFFF);
         ll.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
+        if (!iosTheme.dark) ll.setElevation(dp(2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
         ll.setLayoutParams(lp);
         return ll;
     }
@@ -3766,56 +4185,40 @@ public class MainActivity extends Activity {
     private TextView makeSectionHeader(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(13f);
+        tv.setTextColor(iosTheme.sub);
+        tv.setTextSize(12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setAlpha(0.75f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
         lp.bottomMargin = dp(6);
-        lp.leftMargin = dp(4);
+        lp.leftMargin = dp(12);
         tv.setLayoutParams(lp);
         return tv;
     }
 
     private View makeTestBtn(String label, final String scene, int color) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(0xFFFFFFFF);
+        TextView btn = IosUi.makePillBtn(this, label, color, 0xFFFFFFFF, new View.OnClickListener() {
+            @Override public void onClick(View v) { sendTest(scene); }
+        });
         btn.setTextSize(12.5f);
-        btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(6), dp(10), dp(6), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(color);
-        btn.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.leftMargin = dp(4);
         lp.rightMargin = dp(4);
         btn.setLayoutParams(lp);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { sendTest(scene); }
-        });
         return btn;
     }
 
     private View makeActionBtn(String label, int color, View.OnClickListener l) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextColor(0xFFFFFFFF);
-        tv.setTextSize(12.5f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(8), dp(11), dp(8), dp(11));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(color);
-        tv.setBackground(bg);
+        TextView tv = IosUi.makePillBtn(this, label, color, 0xFFFFFFFF, l);
+        tv.setTextSize(13f);
+        tv.setSingleLine(true);
+        tv.setPadding(dp(10), dp(11), dp(10), dp(11));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.leftMargin = dp(4);
         lp.rightMargin = dp(4);
         tv.setLayoutParams(lp);
-        tv.setOnClickListener(l);
         return tv;
     }
 
@@ -3823,76 +4226,110 @@ public class MainActivity extends Activity {
     private interface OnSlide { void onSlide(int val); }
 
     private void addSwitch(LinearLayout parent, String title, boolean checked, final OnToggle cb) {
+        if (parent.getChildCount() > 0) {
+            parent.addView(IosUi.makeHairline(this, iosTheme, 0));
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
+        row.setPadding(0, dp(7), 0, dp(7));
 
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextSize(13.5f);
-        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tv.setTextColor(iosTheme.fg);
+        tv.setTextSize(14f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.rightMargin = dp(10);
+        row.addView(tv, tlp);
 
-        Switch sw = new Switch(this);
-        sw.setChecked(checked);
-        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) { cb.onToggle(isChecked); }
+        final IosUi.IosSwitch sw = new IosUi.IosSwitch(this, iosTheme, false);
+        sw.setCheckedSilent(checked);
+        sw.setOnCheckedListener(new IosUi.IosSwitch.OnCheckedListener() {
+            @Override public void onCheckedChanged(IosUi.IosSwitch view, boolean isChecked) {
+                cb.onToggle(isChecked);
+                syncHomeCardsUi();
+            }
+        });
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sw.toggle(); }
         });
         row.addView(sw);
         parent.addView(row);
     }
 
     private void addSlider(LinearLayout parent, final String title, final int min, int max, int current, final OnSlide cb) {
+        if (parent.getChildCount() > 0) {
+            parent.addView(IosUi.makeHairline(this, iosTheme, 0));
+        }
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(0, dp(5), 0, dp(5));
+        wrap.setPadding(0, dp(6), 0, dp(4));
 
-        final TextView label = new TextView(this);
-        label.setText(title + "：" + current);
-        label.setTextSize(13f);
-        wrap.addView(label);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
 
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(max - min);
-        sb.setProgress(Math.max(0, Math.min(max - min, current - min)));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = min + progress;
-                label.setText(title + "：" + val);
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextColor(iosTheme.fg);
+        label.setTextSize(13.5f);
+        top.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valTv = new TextView(this);
+        valTv.setText(String.valueOf(current));
+        valTv.setTextColor(iosTheme.accent);
+        valTv.setTextSize(13.5f);
+        valTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(valTv);
+        wrap.addView(top);
+
+        IosUi.IosSlider slider = new IosUi.IosSlider(this, iosTheme, min, max, current);
+        slider.setOnSlideListener(new IosUi.IosSlider.OnSlideListener() {
+            @Override public void onSlide(int val, boolean fromUser) {
+                valTv.setText(String.valueOf(val));
                 if (fromUser) cb.onSlide(val);
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
-        wrap.addView(sb);
+        wrap.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(wrap);
     }
 
     private void addDeciSlider(LinearLayout parent, final String title, final int minDs, int maxDs, int currentDs, final OnSlide cb) {
+        if (parent.getChildCount() > 0) {
+            parent.addView(IosUi.makeHairline(this, iosTheme, 0));
+        }
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(0, dp(5), 0, dp(5));
+        wrap.setPadding(0, dp(6), 0, dp(4));
 
-        final TextView label = new TextView(this);
-        label.setText(String.format(Locale.US, "%s：%.1f 秒", title, currentDs / 10.0));
-        label.setTextSize(13f);
-        wrap.addView(label);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
 
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(maxDs - minDs);
-        sb.setProgress(Math.max(0, Math.min(maxDs - minDs, currentDs - minDs)));
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = minDs + progress;
-                label.setText(String.format(Locale.US, "%s：%.1f 秒", title, val / 10.0));
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextColor(iosTheme.fg);
+        label.setTextSize(13.5f);
+        top.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valTv = new TextView(this);
+        valTv.setText(String.format(Locale.US, "%.1f 秒", currentDs / 10.0));
+        valTv.setTextColor(iosTheme.accent);
+        valTv.setTextSize(13.5f);
+        valTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(valTv);
+        wrap.addView(top);
+
+        IosUi.IosSlider slider = new IosUi.IosSlider(this, iosTheme, minDs, maxDs, currentDs);
+        slider.setOnSlideListener(new IosUi.IosSlider.OnSlideListener() {
+            @Override public void onSlide(int val, boolean fromUser) {
+                valTv.setText(String.format(Locale.US, "%.1f 秒", val / 10.0));
                 if (fromUser) cb.onSlide(val);
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
-        wrap.addView(sb);
+        wrap.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(wrap);
     }
 }
