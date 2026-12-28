@@ -22,6 +22,11 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
@@ -58,6 +63,9 @@ import com.mario.myuienhance.callrec.CallRecConfig;
 import com.mario.myuienhance.callrec.RecordingStore;
 import com.mario.myuienhance.callrec.ShareFileProvider;
 import com.mario.myuienhance.camera.MotoLivePhotoHook;
+import com.mario.myuienhance.camstab.CameraTestActivity;
+import com.mario.myuienhance.camstab.GyroStabilizerEngine;
+import com.mario.myuienhance.camstab.StabConfig;
 import com.mario.myuienhance.fcm.FcmConfig;
 import com.mario.myuienhance.island.IslandConfig;
 import com.mario.myuienhance.notes.MntcCodec;
@@ -89,9 +97,15 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.5.1";
+    private static final String VERSION = "1.6.0";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
-    private static final int TAB_COUNT = 8;
+    private static final int TAB_COUNT = 9;
+    private static final String[] CAM_STAB_TARGET_PKGS = new String[] {
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.eg.android.AlipayGphone",
+            "com.motorola.camera5"
+    };
 
     private IslandConfig islandConfig;
     private NotesConfig notesConfig;
@@ -99,6 +113,7 @@ public class MainActivity extends Activity {
     private SwipeConfig swipeConfig;
     private SystemEnhanceConfig sysEnhanceConfig;
     private CallRecConfig callRecConfig;
+    private StabConfig stabConfig;
     private SharedPreferences camPrefs;
     private SharedPreferences pinPrefs;
 
@@ -120,7 +135,7 @@ public class MainActivity extends Activity {
     private String lastNotesWakeInfo = "等待系统框架回报";
     private boolean autoWakeTriedThisSession = false;
 
-    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=相机, 3=行程, 4=笔记, 5=推送, 6=截屏, 7=录音
+    private int activeTab = 0; // 0=灵动岛, 1=锁屏, 2=实况, 3=行程, 4=笔记, 5=推送, 6=截屏, 7=录音, 8=防抖
     private final TextView[] tabBtns = new TextView[TAB_COUNT];
     private final View[] tabPages = new View[TAB_COUNT];
     private TextView checkUpdateBtn;
@@ -202,6 +217,32 @@ public class MainActivity extends Activity {
     private MediaPlayer callRecMediaPlayer;
     private String callRecPlayingFile;
     private boolean callRecUserSeeking = false;
+
+    // Camera Stabilizer tab refs
+    private LinearLayout camStabStatusCard;
+    private TextView camStabStatusTitle;
+    private TextView camStabStatusSub;
+    private TextView camStabGyroLiveTv;
+    private TextView camStabHookSummaryTv;
+    private TextView camStabFastShutterValTv;
+    private final TextView[] camStabFsBtns = new TextView[3];
+    private final StringBuilder camStabPongLog = new StringBuilder();
+    private int camStabPongCount = 0;
+    private boolean camStabGyroAcquired = false;
+    private final Runnable camStabGyroTicker = new Runnable() {
+        @Override public void run() {
+            if (activeTab == 8 && camStabGyroAcquired && camStabGyroLiveTv != null) {
+                float dps = GyroStabilizerEngine.get().getAngularSpeedDps();
+                boolean steady = dps <= stabConfig.steadyThresholdDps;
+                camStabGyroLiveTv.setText(String.format(Locale.US,
+                        "实时陀螺仪抖动：%.1f °/s  (%s · 阈值 %d °/s)",
+                        dps, steady ? "当前稳态，快门可直拍" : "检测到抖动，稳手快门将缓冲避抖",
+                        stabConfig.steadyThresholdDps));
+                camStabGyroLiveTv.setTextColor(steady ? 0xFF6EE7B7 : 0xFFFBBF24);
+                handler.postDelayed(this, 100L);
+            }
+        }
+    };
     private final Runnable callRecPollTicker = new Runnable() {
         @Override public void run() {
             if (callRecLiveRecording) {
@@ -243,6 +284,7 @@ public class MainActivity extends Activity {
         swipeConfig = SwipeConfig.load(this);
         sysEnhanceConfig = SystemEnhanceConfig.loadApp(this);
         callRecConfig = CallRecConfig.fromPrefs(this);
+        stabConfig = StabConfig.loadFromApp(this);
         camPrefs = getSharedPreferences(MotoLivePhotoHook.PREFS_NAME, MODE_PRIVATE);
         pinPrefs = getSharedPreferences(PinUnlockHook.PREFS_NAME, MODE_PRIVATE);
         pinAutoEnabled = pinPrefs.getBoolean(PinUnlockHook.KEY_ENABLED, true);
@@ -307,7 +349,7 @@ public class MainActivity extends Activity {
         titleRow.addView(checkUpdateBtn);
         header.addView(titleRow);
 
-        // 2x4 Segmented 8-tab bar (all modules visible at a glance, comfortable tap targets)
+        // 3x3 Segmented 9-tab bar (all 9 modules cleanly organized with generous tap targets)
         LinearLayout tabWrap = new LinearLayout(this);
         tabWrap.setOrientation(LinearLayout.VERTICAL);
         tabWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -318,8 +360,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.topMargin = dp(10);
 
-        String[] names = new String[] { "灵动岛", "锁屏", "相机", "行程", "笔记", "推送", "截屏", "录音" };
-        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+        String[] names = new String[] { "灵动岛", "锁屏", "实况", "行程", "笔记", "推送", "截屏", "录音", "防抖" };
+        for (int rowIdx = 0; rowIdx < 3; rowIdx++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             if (rowIdx > 0) {
@@ -329,15 +371,15 @@ public class MainActivity extends Activity {
             } else {
                 tabWrap.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
-            for (int col = 0; col < 4; col++) {
-                final int idx = rowIdx * 4 + col;
+            for (int col = 0; col < 3; col++) {
+                final int idx = rowIdx * 3 + col;
                 TextView tv = new TextView(this);
                 tv.setText(names[idx]);
                 tv.setTextSize(12.2f);
                 tv.setSingleLine(true);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
                 tv.setGravity(Gravity.CENTER);
-                tv.setPadding(dp(2), dp(8), dp(2), dp(8));
+                tv.setPadding(dp(2), dp(7), dp(2), dp(7));
                 tv.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { selectTab(idx); }
                 });
@@ -358,6 +400,7 @@ public class MainActivity extends Activity {
         tabPages[5] = buildFcmTab();
         tabPages[6] = buildScreenshotTab();
         tabPages[7] = buildCallRecTab();
+        tabPages[8] = buildCamStabTab();
         for (View p : tabPages) {
             contentFrame.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -530,6 +573,13 @@ public class MainActivity extends Activity {
             ensureNotifPermission();
             sendCallRecCmd(CallRecConfig.CMD_PING, false);
             refreshCallRecList();
+        }
+        if (idx == 8) {
+            startCamStabGyroPreview();
+            probeCamStabHardware();
+            pingCamStabTargets();
+        } else {
+            stopCamStabGyroPreview();
         }
     }
 
@@ -3172,12 +3222,18 @@ public class MainActivity extends Activity {
         refreshFcmListsSummary();
         refreshCallRecList();
         if (activeTab == 3) checkTripDaemonAsync();
+        if (activeTab == 8) {
+            startCamStabGyroPreview();
+            probeCamStabHardware();
+            pingCamStabTargets();
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(callRecPollTicker);
+        stopCamStabGyroPreview();
     }
 
     @Override
@@ -3249,6 +3305,8 @@ public class MainActivity extends Activity {
                 } else if (CallRecConfig.ACTION_RECORDINGS_UPDATED.equals(act)) {
                     refreshCallRecList();
                     sendCallRecCmd(CallRecConfig.CMD_PING, false);
+                } else if (StabConfig.ACTION_PONG.equals(act)) {
+                    onCamStabPong(intent);
                 }
             }
         };
@@ -3262,6 +3320,7 @@ public class MainActivity extends Activity {
         f.addAction(SystemEnhanceConfig.ACTION_PONG);
         f.addAction(CallRecConfig.ACTION_STATUS_REPLY);
         f.addAction(CallRecConfig.ACTION_RECORDINGS_UPDATED);
+        f.addAction(StabConfig.ACTION_PONG);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(pongReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(pongReceiver, f);
     }
@@ -3363,6 +3422,330 @@ public class MainActivity extends Activity {
         i.setPackage("com.android.systemui");
         i.putExtra("scene", scene);
         sendBroadcast(i);
+    }
+
+    // ==================== TAB 8: 相机防抖增强 ====================
+    private View buildCamStabTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(6), dp(16), dp(28));
+        scroll.addView(root);
+
+        camStabStatusCard = makeCard(0xFF112338);
+        camStabStatusTitle = new TextView(this);
+        camStabStatusTitle.setText("正在检测相机硬件防抖能力...");
+        camStabStatusTitle.setTextColor(0xFFFFFFFF);
+        camStabStatusTitle.setTextSize(15.5f);
+        camStabStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        camStabStatusCard.addView(camStabStatusTitle);
+
+        camStabStatusSub = new TextView(this);
+        camStabStatusSub.setText("支持任意版本微信、QQ、支付宝与系统相机（纯 Android 框架层 Hook，无特定版本限制）。");
+        camStabStatusSub.setTextColor(0xD8FFFFFF);
+        camStabStatusSub.setTextSize(12.2f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(5);
+        camStabStatusCard.addView(camStabStatusSub, slp);
+
+        camStabGyroLiveTv = new TextView(this);
+        camStabGyroLiveTv.setText("实时陀螺仪：待开启");
+        camStabGyroLiveTv.setTextColor(0xFF6EE7B7);
+        camStabGyroLiveTv.setTextSize(12.2f);
+        camStabGyroLiveTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = dp(6);
+        camStabStatusCard.addView(camStabGyroLiveTv, glp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.topMargin = dp(10);
+        btnRow.addView(makeActionBtn("打开实时防抖对比测试台", 0xFF0284C7, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, CameraTestActivity.class));
+            }
+        }));
+        btnRow.addView(makeActionBtn("刷新应用遥测", 0xFF1E293B, new View.OnClickListener() {
+            @Override public void onClick(View v) { pingCamStabTargets(); }
+        }));
+        camStabStatusCard.addView(btnRow, brLp);
+        root.addView(camStabStatusCard);
+
+        LinearLayout hookCard = makeCard(0x14808080);
+        TextView hkTitle = new TextView(this);
+        hkTitle.setText("已挂载应用实时遥测");
+        hkTitle.setTextSize(13.5f);
+        hkTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hookCard.addView(hkTitle);
+
+        camStabHookSummaryTv = new TextView(this);
+        camStabHookSummaryTv.setText("等待目标应用（微信 / QQ / 相机等）回报...");
+        camStabHookSummaryTv.setTextSize(12f);
+        camStabHookSummaryTv.setAlpha(0.85f);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(4);
+        hookCard.addView(camStabHookSummaryTv, hlp);
+        root.addView(hookCard);
+
+        root.addView(makeSectionHeader("一、总开关与底层 HAL 防抖 / 防糊快门"));
+        LinearLayout halCard = makeCard(0x14808080);
+        addSwitch(halCard, "开启通用相机防抖增强", stabConfig.enabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.enabled = v;
+                pushCamStabConfig();
+            }
+        });
+        addSwitch(halCard, "硬件 EIS / Vidhance 强制启用（有 OIS 优先 OIS）", stabConfig.hwEisEnabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.hwEisEnabled = v;
+                pushCamStabConfig();
+            }
+        });
+        addSwitch(halCard, "高通 MFNR 多帧对齐 + ZSL + 连续对焦", stabConfig.hwMfnrZslEnabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.hwMfnrZslEnabled = v;
+                pushCamStabConfig();
+            }
+        });
+
+        camStabFastShutterValTv = new TextView(this);
+        camStabFastShutterValTv.setText("防糊高速快门策略：" + StabConfig.fastShutterLabel(stabConfig.fastShutterMode));
+        camStabFastShutterValTv.setTextSize(13f);
+        camStabFastShutterValTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams fslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fslp.topMargin = dp(8);
+        fslp.bottomMargin = dp(6);
+        halCard.addView(camStabFastShutterValTv, fslp);
+
+        LinearLayout fsRow = new LinearLayout(this);
+        fsRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] fsLabels = new String[] { "关闭", "稳健(推荐)", "强力高速" };
+        for (int i = 0; i < 3; i++) {
+            final int mode = i;
+            TextView b = new TextView(this);
+            b.setText(fsLabels[i]);
+            b.setTextSize(12.2f);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(dp(6), dp(9), dp(6), dp(9));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) blp.leftMargin = dp(6);
+            b.setLayoutParams(blp);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    stabConfig.fastShutterMode = mode;
+                    updateCamStabFsBtnsUi();
+                    pushCamStabConfig();
+                }
+            });
+            camStabFsBtns[i] = b;
+            fsRow.addView(b);
+        }
+        halCard.addView(fsRow);
+        updateCamStabFsBtnsUi();
+        root.addView(halCard);
+
+        root.addView(makeSectionHeader("二、200Hz 陀螺仪「稳手快门」（根治按快门瞬间手抖）"));
+        LinearLayout steadyCard = makeCard(0x14808080);
+        addSwitch(steadyCard, "启用陀螺仪稳手快门（手稳 0ms 直拍，手抖自动避抖）", stabConfig.steadyShutterEnabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.steadyShutterEnabled = v;
+                pushCamStabConfig();
+            }
+        });
+        addSlider(steadyCard, "稳态判定阈值 (°/s，越小越严格)", 4, 35, stabConfig.steadyThresholdDps, new OnSlide() {
+            public void onSlide(int val) {
+                stabConfig.steadyThresholdDps = val;
+                pushCamStabConfig();
+            }
+        });
+        addSlider(steadyCard, "最大等待稳态上限 (ms，超时强制拍不漏拍)", 100, 600, stabConfig.steadyMaxWaitMs, new OnSlide() {
+            public void onSlide(int val) {
+                stabConfig.steadyMaxWaitMs = (val / 10) * 10;
+                pushCamStabConfig();
+            }
+        });
+        root.addView(steadyCard);
+
+        root.addView(makeSectionHeader("三、120Hz 实时陀螺仪取景防抖（无 OIS 救星）"));
+        LinearLayout previewCard = makeCard(0x14808080);
+        addSwitch(previewCard, "启用取景画面实时防抖（兼容 TextureView / GLSurfaceView）", stabConfig.previewGyroEnabled, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.previewGyroEnabled = v;
+                pushCamStabConfig();
+            }
+        });
+        addSlider(previewCard, "取景防抖补偿强度 (%)", 0, 120, stabConfig.previewStrengthPct, new OnSlide() {
+            public void onSlide(int val) {
+                stabConfig.previewStrengthPct = val;
+                pushCamStabConfig();
+            }
+        });
+        addSlider(previewCard, "防抖边缘裁切余量 (% 绝不露黑边)", 4, 18, stabConfig.previewOverscanPct, new OnSlide() {
+            public void onSlide(int val) {
+                stabConfig.previewOverscanPct = val;
+                pushCamStabConfig();
+            }
+        });
+        addSwitch(previewCard, "取景顶部显示迷你稳手状态胶囊", stabConfig.showHudIndicator, new OnToggle() {
+            public void onToggle(boolean v) {
+                stabConfig.showHudIndicator = v;
+                pushCamStabConfig();
+            }
+        });
+        root.addView(previewCard);
+
+        LinearLayout tipCard = makeCard(0x14808080);
+        TextView tip = new TextView(this);
+        tip.setText("使用与兼容性说明：\n"
+                + "1. 全版本通用：仅 Hook Android 标准框架接口（Camera / Camera2 / TextureView / SurfaceView），不依赖微信或 QQ 的任何特定版本与内部混淆类，后续升级微信同样生效；\n"
+                + "2. LSPosed 勾选：在 LSPosed → myui系统增强 中按需勾选微信、QQ、支付宝或任意相机应用，强停重开对应应用即生效（无需重启手机）；如此前安装过独立版「相机防抖增强」，请停用或卸载以免重复生效；\n"
+                + "3. 微信零注入备用法：若不希望在 LSPosed 中勾选微信，聊天内长按「相册」也可直接调用 Moto 系统相机拍照。");
+        tip.setTextSize(12.2f);
+        tip.setAlpha(0.85f);
+        tip.setLineSpacing(dp(3), 1f);
+        tipCard.addView(tip);
+        root.addView(tipCard);
+
+        return scroll;
+    }
+
+    private void updateCamStabFsBtnsUi() {
+        if (camStabFastShutterValTv != null) {
+            camStabFastShutterValTv.setText("防糊高速快门策略：" + StabConfig.fastShutterLabel(stabConfig.fastShutterMode));
+        }
+        for (int i = 0; i < 3; i++) {
+            if (camStabFsBtns[i] == null) continue;
+            boolean sel = (i == stabConfig.fastShutterMode);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(10));
+            bg.setColor(sel ? 0xFF0F766E : 0x22808080);
+            camStabFsBtns[i].setBackground(bg);
+            camStabFsBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xCC9CA3AF);
+        }
+    }
+
+    private void startCamStabGyroPreview() {
+        if (!camStabGyroAcquired) {
+            GyroStabilizerEngine.get().acquire(this);
+            camStabGyroAcquired = true;
+        }
+        handler.removeCallbacks(camStabGyroTicker);
+        handler.post(camStabGyroTicker);
+    }
+
+    private void stopCamStabGyroPreview() {
+        handler.removeCallbacks(camStabGyroTicker);
+        if (camStabGyroAcquired) {
+            GyroStabilizerEngine.get().release();
+            camStabGyroAcquired = false;
+        }
+    }
+
+    private void probeCamStabHardware() {
+        if (camStabStatusTitle == null || camStabStatusSub == null) return;
+        boolean xprefsOk = StabConfig.isLSPosedXPrefsActive(this);
+        boolean hasOis = false, hasEis = false, hasPreviewEis = false, hasMfnr = false;
+        String gyroName = "未检测到";
+        try {
+            SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            Sensor g = sm != null ? sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
+            if (g != null) gyroName = g.getName() + " (" + (1000000 / Math.max(1000, g.getMinDelay())) + "Hz)";
+        } catch (Throwable ignored) {}
+        try {
+            CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            CameraCharacteristics cc = cm.getCameraCharacteristics("0");
+            int[] ois = cc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+            if (ois != null) for (int v : ois) if (v == 1) hasOis = true;
+            int[] eis = cc.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+            if (eis != null) {
+                for (int v : eis) {
+                    if (v == 1) hasEis = true;
+                    if (v == 2) hasPreviewEis = true;
+                }
+            }
+            List<CaptureRequest.Key<?>> skeys = cc.getAvailableSessionKeys();
+            if (skeys != null) {
+                for (CaptureRequest.Key<?> k : skeys) {
+                    if (k != null && "org.codeaurora.qcamera3.sessionParameters.enableMFNR".equals(k.getName())) {
+                        hasMfnr = true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(xprefsOk ? 0xFF064E3B : 0xFF1E3A5F);
+        if (camStabStatusCard != null) camStabStatusCard.setBackground(bg);
+
+        camStabStatusTitle.setText(xprefsOk
+                ? "相机防抖跨进程同步已就绪 ✓ (v" + VERSION + ")"
+                : "相机防抖就绪（待在 LSPosed 启用并勾选目标应用）");
+        camStabStatusSub.setText(String.format(Locale.US,
+                "后置主摄：OIS=%s · 硬件EIS=%s · 高通MFNR=%s\n陀螺仪：%s",
+                hasOis ? "有" : "无（五层协同防抖生效）",
+                hasPreviewEis ? "预览+视频EIS" : (hasEis ? "Vidhance/EISv2" : "无"),
+                hasMfnr ? "支持" : "标准",
+                gyroName));
+    }
+
+    private void pushCamStabConfig() {
+        stabConfig.saveToApp(this);
+        for (String pkg : CAM_STAB_TARGET_PKGS) {
+            try { sendBroadcast(stabConfig.toConfigIntent(pkg)); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void pingCamStabTargets() {
+        camStabPongLog.setLength(0);
+        camStabPongCount = 0;
+        if (camStabHookSummaryTv != null) {
+            camStabHookSummaryTv.setText("正在探测已勾选作用域的应用进程...");
+        }
+        for (String pkg : CAM_STAB_TARGET_PKGS) {
+            try {
+                Intent ping = new Intent(StabConfig.ACTION_PING);
+                ping.setPackage(pkg);
+                sendBroadcast(ping);
+            } catch (Throwable ignored) {}
+        }
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (camStabPongCount == 0 && camStabHookSummaryTv != null) {
+                    camStabHookSummaryTv.setText("暂未收到已运行目标应用响应。\n请在 LSPosed → myui系统增强 中勾选微信 / QQ / 相机并重开该应用，再点击「刷新应用遥测」。");
+                }
+            }
+        }, 700L);
+    }
+
+    private void onCamStabPong(Intent intent) {
+        String pkg = intent.getStringExtra("pkg");
+        String api = intent.getStringExtra("lastApiUsed");
+        int eis = intent.getIntExtra("hwEisCount", 0);
+        int sess = intent.getIntExtra("sessionParamCount", 0);
+        int mfnr = intent.getIntExtra("mfnrCount", 0);
+        int fast = intent.getIntExtra("fastShutterCount", 0);
+        int steady = intent.getIntExtra("steadyShutterCount", 0);
+        int delayed = intent.getIntExtra("steadyDelayedCount", 0);
+        long avgWait = intent.getLongExtra("avgWaitMs", 0L);
+        String lastEv = intent.getStringExtra("lastEvent");
+        camStabPongCount++;
+        String line = String.format(Locale.US,
+                "✓ %s [%s]\n   EIS:%d · Session:%d · MFNR:%d · 提速:%d · 稳手:%d(避抖%d次/均%dms)\n   最近: %s",
+                pkg, api, eis, sess, mfnr, fast, steady, delayed, avgWait, lastEv);
+        if (camStabPongLog.length() > 0) camStabPongLog.append("\n");
+        camStabPongLog.append(line);
+        if (camStabHookSummaryTv != null) {
+            camStabHookSummaryTv.setText(camStabPongLog.toString());
+        }
     }
 
     // ==================== UI Helpers ====================

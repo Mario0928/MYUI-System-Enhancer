@@ -1,10 +1,10 @@
 # myui系统增强 (MYUI System Enhancer)
 
-面向摩托罗拉 / MYUI（Android 12–16）的八合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**锁屏 PIN 输完自动确认解锁**、**Moto 原生实况相机**、**摩托行程同步（AI 出行）**、**Moto 笔记增强（开机自动静默唤醒 + 2×2 待办桌面小组件）**、**FCM + 华为 HMS 统一推送增强**、**三指下拉截屏 + 去除截屏/录屏限制 (`FLAG_SECURE`)** 以及 **系统级微信通话双向自动录音**，每项核心增强均支持独立开关自由启停。
+面向摩托罗拉 / MYUI（Android 12–16）的九合一 LSPosed 系统增强模块，在一个应用与统一控制中心内整合 **MOTO 灵动岛**、**锁屏 PIN 输完自动确认解锁**、**Moto 原生实况相机**、**摩托行程同步（AI 出行）**、**Moto 笔记增强（开机自动静默唤醒 + 2×2 待办桌面小组件）**、**FCM + 华为 HMS 统一推送增强**、**三指下拉截屏 + 去除截屏/录屏限制 (`FLAG_SECURE`)**、**系统级微信通话双向自动录音** 以及 **通用五层相机防抖增强（微信/QQ/第三方应用全版本适用）**，每项核心增强均支持独立开关自由启停。
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.5.1`  
+> **当前版本**：`v1.6.0`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola moto g100 / XT2533-4（Android 16 / MYUI）
 
 ---
@@ -53,7 +53,15 @@
 - **双向数字直采 + 实时混音编码**：对方语音通过 `system_server` 原生权限注册 `AudioPolicy (ROUTE_FLAG_LOOP_BACK_RENDER)` 混音层直采（听筒 / 扬声器 / 有线 / 蓝牙耳机全部清晰），己方麦克风以 `setPrivacySensitive(false)` 并发采集绝不干扰微信原通话；支持 **M4A (AAC-LC)** / **WAV 无损**、**单声道混音（软限幅防爆音 + 独立增益）** / **双声道分离（左己/右对）**；采用系统临时目录编码 + 256 KB Binder 分片回传避开 Android 16 FUSE SELinux 限制，并自动同步导出到 `/sdcard/Recordings/WeChatCalls/`。
 - **内置回放与管理**：支持「5秒自检录音」、手动开始/停止、实时双声道音量诊断、内置进度条播放器、一键系统分享、修改联系人备注与删除。
 
-### 9. 应用内检查更新
+### 9. 通用五层相机防抖增强（v1.6.0 新增，全版本微信/QQ/第三方应用通用）
+控制中心新增独立 **「防抖」** 标签页（升级为 3×3 九宫格标签栏），专为无物理 OIS 机型及第三方应用拍照抖动/糊片场景设计，仅 Hook 标准 Android 框架层接口（`Camera` / `Camera2` / `TextureView` / `SurfaceView`），**完全不依赖微信或 QQ 特定版本与混淆类**：
+- **硬件 EIS / Vidhance 强制启用**：在 Camera1 与 Camera2 `SessionParameters` / `CaptureRequest` 中强启电子防抖（带 HAL 拒参自动回滚保护；有 OIS 机型自动优先 OIS）。
+- **高通 MFNR 多帧对齐 + ZSL + 连续对焦**：注入 `org.codeaurora.qcamera3.sessionParameters.enableMFNR = 1`，自动将 `auto` 对焦升级为 `continuous-picture`，并启用 ZSL 与高画质降噪锐化。
+- **防糊高速快门策略**：三档可选（关闭 / 稳健锁 24–30fps / 强力叠加 `ACTION` 运动防糊场景），彻底避免微信室内掉到 1/15s 慢快门糊片。
+- **200Hz 陀螺仪「稳手快门」**：仅在相机开启期间运行（关闭立即注销零待机耗电），按下快门瞬间检测到手抖时非阻塞微缓冲至手稳瞬间抓拍，手本就稳则 `0ms` 直拍。
+- **120Hz 实时陀螺仪取景防抖 + 内置对比测试台**：反向抵消高频手抖且严防露黑边；内置「实时防抖对比测试台」可一键切换「防抖开 / 关」实测预览稳度、快门速度、ISO 与拉普拉斯清晰度评分。
+
+### 10. 应用内检查更新
 控制中心顶部常驻 **「检查更新」** 入口，直连本仓库 GitHub Releases 发布页（`https://github.com/Mario0928/MYUI-System-Enhancer/releases`），支持启动静默检查新版本与一键下载。
 
 ---
@@ -61,21 +69,22 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.5.1.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.6.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.5.1.apk
+adb install --user 0 -r myui系统增强-v1.6.0.apk
 ```
-> 若此前安装了独立测试版 **Moto三指下拉截屏** 或 **微信通话录音**，请在启用 `myui系统增强 v1.5.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
+> 若此前安装了独立测试版 **Moto三指下拉截屏**、**微信通话录音** 或 **相机防抖增强**，请在启用 `myui系统增强 v1.6.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
 
 ### 第二步：在 LSPosed 中启用并勾选作用域
 1. 打开 **LSPosed 管理器 → 模块 → myui系统增强**，开启模块开关。
-2. 确认以下 **6 个推荐作用域** 均已勾选（各功能在控制中心内均有独立开关可随时启停）：
+2. 确认以下 **6 个核心作用域** 与 **可选相机防抖作用域** 按需勾选（各功能在控制中心内均有独立开关可随时启停）：
    - `android`（系统框架 —— FCM/HMS 推送增强、去国行 GMS、防强杀、去除截屏限制、微信通话录音、开机自动唤醒 Moto 笔记）
    - `com.android.systemui`（系统界面 —— 灵动岛、锁屏 PIN 自动确认解锁）
    - `com.motorola.actions`（Moto 操作 —— 三指下拉截屏）
-   - `com.motorola.camera5`（相机 —— 原生实况照片）
+   - `com.motorola.camera5`（相机 —— 原生实况照片 + 相机防抖）
    - `com.motorola.cn.smartservice`（AI 出行 —— 行程同步）
    - `com.motorola.stylus`（Moto 笔记 —— 防复制空白、去绘图选项、2×2 待办小组件）
+   - `com.tencent.mm`（微信 —— **可选**，仅用于微信内置相机五层防抖；不依赖微信版本，QQ/支付宝等其他应用亦可按需勾选；其余 8 项功能含微信通话录音均无需勾选微信）
 3. 重启一次手机，所有八合一增强功能即刻生效。
 
 ---
@@ -87,16 +96,17 @@ MYUI-System-Enhancer/
 ├── AndroidManifest.xml
 ├── build.ps1                          # 轻量编译、4KB 页对齐与 v1/v2/v3 签名脚本
 ├── assets/xposed_init                 # 统一 LSPosed 入口 com.mario.myuienhance.MainHook
-├── res/                               # 图标、主题、2×2 待办小组件布局与 6 项推荐作用域
+├── res/                               # 图标、主题、2×2 待办小组件布局与 7 项推荐作用域
 ├── root/                              # 行程同步 Root 守护脚本
 ├── scripts/ApkSignHelper.java         # APK v1/v2/v3 签名工具
 └── src/
     ├── com/mario/myuienhance/
-    │   ├── MainHook.java              # 八合一作用域分发入口
-    │   ├── MainActivity.java          # 八标签统一控制中心（2×4 网格）+ 顶栏检查更新
+    │   ├── MainHook.java              # 九合一作用域分发入口
+    │   ├── MainActivity.java          # 九标签统一控制中心（3×3 网格）+ 顶栏检查更新
     │   ├── UpdateChecker.java         # GitHub Releases 应用内版本检查
     │   ├── callrec/                   # 系统级微信通话双向录音引擎、存储与回放桥接
     │   ├── camera/                    # MotCamera5 实况照片动态解锁
+    │   ├── camstab/                   # 通用五层相机防抖引擎、陀螺仪取景稳定与对比测试台
     │   ├── fcm/                       # FCM/HMS 推送增强、方案 B 去国行 GMS 与防 DeviceGuard 强杀
     │   ├── island/                    # SystemUI 灵动岛引擎
     │   ├── notes/                     # Moto 笔记增强 Hook、.mntc 编解码与 2×2 待办小组件
@@ -108,6 +118,11 @@ MYUI-System-Enhancer/
 ---
 
 ## 更新日志
+
+### v1.6.0
+- 新增 **通用五层相机防抖增强** 并集成至控制中心独立 **「防抖」** 标签页（升级为 **3×3 九宫格标签栏**）：
+  - 覆盖硬件 EIS/Vidhance 强制启用（Camera1 + Camera2 `SessionParameters` + 拒参安全回滚）、高通 `enableMFNR` + ZSL + 连续对焦、三档防糊高速快门、200Hz 陀螺仪「稳手快门」与 120Hz 实时陀螺仪取景防抖，内置「实时防抖对比测试台」。
+  - 仅 Hook 标准 Android 框架接口，**全版本微信、QQ、支付宝与任意第三方相机应用通用**，自动跳过 `:push` 后台子进程；新增 `xposedsharedprefs` 支持实现零延迟跨进程配置同步。
 
 ### v1.5.1
 - **行程同步守护进程深度休眠省电优化**（`root/tripsyncd.sh`）：
