@@ -1,13 +1,18 @@
 package com.mario.myuienhance.camstab;
 
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
@@ -17,14 +22,31 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * 120Hz 实时陀螺仪取景防抖视图驱动 + 轻量稳手 HUD 胶囊
  * 兼容 TextureView（平移 + 微横滚）与 SurfaceView/GLSurfaceView（平移 + 裁切余量）
+ * 严格排除 Flutter/WebView/地图/VoIP 视频通话界面，绝不晃动通话 UI 或按钮。
  */
 public final class PreviewStabilizerOverlay implements Choreographer.FrameCallback {
     private static final String HUD_TAG = "myui_camstab_hud_pill_v1";
+
+    private static final String[] DISALLOWED_ACTIVITY_KEYWORDS = new String[] {
+            "voip", "multitalk", "talkroom", "videocall", "avactivity", "avchat",
+            "callactivity", "incall", "meeting", "wemeet", "conference",
+            "flutter", "finderlive", "liveui", "liveanchor", "livevisitor",
+            "scan", "qrcode", "barcode", "face", "liveness", "biometric"
+    };
+
+    private static final String[] DISALLOWED_VIEW_KEYWORDS = new String[] {
+            "flutter", "webview", "xweb", "tbs", "chromium",
+            "mapview", "amap", "baidumap", "tencentmap",
+            "unity", "unreal", "godot",
+            "voip", "multitalk", "talkroom", "webrtc", "trtc", "agora"
+    };
 
     private static volatile PreviewStabilizerOverlay sInstance;
 
@@ -35,9 +57,16 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
     private WeakReference<Activity> activityRef = new WeakReference<Activity>(null);
     private WeakReference<TextView> hudPillRef = new WeakReference<TextView>(null);
 
+    // Camera-owned preview surface tracking so we only transform the actual camera preview view
+    private volatile WeakReference<SurfaceTexture> cameraSurfaceTextureRef = new WeakReference<SurfaceTexture>(null);
+    private volatile WeakReference<SurfaceHolder> cameraSurfaceHolderRef = new WeakReference<SurfaceHolder>(null);
+    private final List<WeakReference<Surface>> camera2OutputSurfaces = new ArrayList<WeakReference<Surface>>();
+
     private volatile boolean active = false;
     private volatile StabConfig config = new StabConfig();
     private long lastHudUpdateMs = 0L;
+    private long lastCallCheckMs = 0L;
+    private volatile boolean cachedInCallOrBlocked = false;
     private long flashShutterUntilMs = 0L;
     private String flashShutterText = "";
 
@@ -71,14 +100,155 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
     public void setCurrentActivity(Activity act) {
         if (act != null) {
             activityRef = new WeakReference<Activity>(act);
+            if (isDisallowedActivity(act) || isAudioInCall(act)) {
+                cachedInCallOrBlocked = true;
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        resetTargetTransform();
+                        targetViewRef = new WeakReference<View>(null);
+                        removeHudPill();
+                    }
+                });
+            } else {
+                cachedInCallOrBlocked = false;
+            }
         }
     }
 
+    public void recordCamera1PreviewTexture(SurfaceTexture st) {
+        cameraSurfaceTextureRef = new WeakReference<SurfaceTexture>(st);
+    }
+
+    public void recordCamera1PreviewHolder(SurfaceHolder holder) {
+        cameraSurfaceHolderRef = new WeakReference<SurfaceHolder>(holder);
+    }
+
+    public void recordCamera2OutputSurfaces(List<Surface> surfaces) {
+        synchronized (camera2OutputSurfaces) {
+            camera2OutputSurfaces.clear();
+            if (surfaces != null) {
+                for (Surface s : surfaces) {
+                    if (s != null) {
+                        camera2OutputSurfaces.add(new WeakReference<Surface>(s));
+                    }
+                }
+            }
+        }
+    }
+
+    public void clearCameraSurfaces() {
+        cameraSurfaceTextureRef = new WeakReference<SurfaceTexture>(null);
+        cameraSurfaceHolderRef = new WeakReference<SurfaceHolder>(null);
+        synchronized (camera2OutputSurfaces) {
+            camera2OutputSurfaces.clear();
+        }
+    }
+
+    public boolean isOverlayBlockedContext(Context ctx) {
+        Activity act = activityRef.get();
+        if (act != null && isDisallowedActivity(act)) return true;
+        Context checkCtx = act != null ? act : ctx;
+        return checkCtx != null && isAudioInCall(checkCtx);
+    }
+
+    public static boolean isDisallowedActivity(Activity act) {
+        if (act == null) return false;
+        String name = act.getClass().getName().toLowerCase(Locale.US);
+        for (String kw : DISALLOWED_ACTIVITY_KEYWORDS) {
+            if (name.contains(kw)) return true;
+        }
+        return false;
+    }
+
+    public static boolean isAudioInCall(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            AudioManager am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            int mode = am.getMode();
+            return mode == AudioManager.MODE_IN_CALL
+                    || mode == AudioManager.MODE_IN_COMMUNICATION
+                    || mode == AudioManager.MODE_RINGTONE;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isDisallowedPreviewView(View v) {
+        if (v == null) return true;
+        if (!(v instanceof TextureView || v instanceof SurfaceView)) return true;
+        // Walk the view's class hierarchy AND ancestor ViewGroup class names (catches FlutterView / VoIP containers)
+        for (Class<?> c = v.getClass(); c != null && c != View.class && c != Object.class; c = c.getSuperclass()) {
+            String cn = c.getName().toLowerCase(Locale.US);
+            for (String kw : DISALLOWED_VIEW_KEYWORDS) {
+                if (cn.contains(kw)) return true;
+            }
+        }
+        ViewParent p = v.getParent();
+        int depth = 0;
+        while (p != null && depth < 5) {
+            String pn = p.getClass().getName().toLowerCase(Locale.US);
+            for (String kw : DISALLOWED_VIEW_KEYWORDS) {
+                if (pn.contains(kw)) return true;
+            }
+            p = p.getParent();
+            depth++;
+        }
+        return false;
+    }
+
+    private boolean matchesRecordedCameraSurface(View v) {
+        if (v instanceof TextureView) {
+            SurfaceTexture expected = cameraSurfaceTextureRef.get();
+            if (expected != null) {
+                return ((TextureView) v).getSurfaceTexture() == expected;
+            }
+        } else if (v instanceof SurfaceView) {
+            SurfaceHolder expectedHolder = cameraSurfaceHolderRef.get();
+            if (expectedHolder != null && ((SurfaceView) v).getHolder() == expectedHolder) {
+                return true;
+            }
+            Surface viewSurface = null;
+            try {
+                SurfaceHolder h = ((SurfaceView) v).getHolder();
+                if (h != null) viewSurface = h.getSurface();
+            } catch (Throwable ignored) {}
+            if (viewSurface != null) {
+                synchronized (camera2OutputSurfaces) {
+                    for (WeakReference<Surface> ref : camera2OutputSurfaces) {
+                        if (ref.get() == viewSurface) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean hasRecordedCameraSurfaces() {
+        if (cameraSurfaceTextureRef.get() != null || cameraSurfaceHolderRef.get() != null) return true;
+        synchronized (camera2OutputSurfaces) {
+            for (WeakReference<Surface> ref : camera2OutputSurfaces) {
+                if (ref.get() != null) return true;
+            }
+        }
+        return false;
+    }
+
     public void attachPreviewView(final View v) {
-        if (v == null) return;
+        if (v == null || isDisallowedPreviewView(v)) return;
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                if (isOverlayBlockedContext(v.getContext())) {
+                    resetTargetTransform();
+                    return;
+                }
+                if (isDisallowedPreviewView(v)) return;
+                // If we already know the exact camera preview surface, ignore unrelated surfaces (e.g. UI/Flutter layers)
+                if (hasRecordedCameraSurfaces() && !matchesRecordedCameraSurface(v)) {
+                    if (v instanceof SurfaceView) return;
+                    if (v instanceof TextureView && cameraSurfaceTextureRef.get() != null) return;
+                }
                 View prev = targetViewRef.get();
                 if (prev != null && prev != v) {
                     resetViewTransform(prev);
@@ -101,6 +271,13 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                if (isOverlayBlockedContext(null)) {
+                    cachedInCallOrBlocked = true;
+                    resetTargetTransform();
+                    removeHudPill();
+                    return;
+                }
+                cachedInCallOrBlocked = false;
                 if (targetViewRef.get() == null) {
                     findPreviewViewInActivity();
                 }
@@ -114,6 +291,7 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
 
     public void stop() {
         active = false;
+        clearCameraSurfaces();
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -121,6 +299,7 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
                     Choreographer.getInstance().removeFrameCallback(PreviewStabilizerOverlay.this);
                 } catch (Throwable ignored) {}
                 resetTargetTransform();
+                targetViewRef = new WeakReference<View>(null);
                 removeHudPill();
             }
         });
@@ -152,11 +331,29 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
     public void doFrame(long frameTimeNanos) {
         if (!active) return;
 
+        long now = SystemClock.uptimeMillis();
+        if (now - lastCallCheckMs >= 350L) {
+            lastCallCheckMs = now;
+            cachedInCallOrBlocked = isOverlayBlockedContext(null);
+        }
+
         StabConfig c = this.config;
         GyroStabilizerEngine gyro = GyroStabilizerEngine.get();
         View target = targetViewRef.get();
 
-        if (target == null || !target.isAttachedToWindow() || target.getVisibility() != View.VISIBLE) {
+        if (cachedInCallOrBlocked) {
+            if (target != null) {
+                resetViewTransform(target);
+                targetViewRef = new WeakReference<View>(null);
+            }
+            removeHudPill();
+            scheduleFrame();
+            return;
+        }
+
+        if (target == null || !target.isAttachedToWindow() || target.getVisibility() != View.VISIBLE
+                || isDisallowedPreviewView(target)) {
+            if (target != null) resetViewTransform(target);
             target = findPreviewViewInActivity();
         }
 
@@ -181,7 +378,6 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
             }
         }
 
-        long now = SystemClock.uptimeMillis();
         if (c.enabled && c.showHudIndicator && (now - lastHudUpdateMs >= 80L)) {
             lastHudUpdateMs = now;
             updateHudPill(c, gyro, now);
@@ -193,10 +389,13 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
     private View findPreviewViewInActivity() {
         Activity act = activityRef.get();
         if (act == null || act.isFinishing() || act.isDestroyed()) return null;
+        if (isDisallowedActivity(act) || isAudioInCall(act)) return null;
         try {
             View decor = act.getWindow() != null ? act.getWindow().getDecorView() : null;
             if (decor == null) return null;
-            View best = findLargestCameraView(decor, null);
+            // First pass: prefer exact surface owned by Camera1/Camera2
+            View exact = hasRecordedCameraSurfaces() ? findMatchingCameraView(decor) : null;
+            View best = exact != null ? exact : findLargestCameraView(decor, null);
             if (best != null) {
                 targetViewRef = new WeakReference<View>(best);
                 ensureParentClips(best);
@@ -207,9 +406,25 @@ public final class PreviewStabilizerOverlay implements Choreographer.FrameCallba
         }
     }
 
+    private View findMatchingCameraView(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return null;
+        if (!isDisallowedPreviewView(v) && v.getWidth() >= 240 && v.getHeight() >= 240 && matchesRecordedCameraSurface(v)) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            int n = vg.getChildCount();
+            for (int i = 0; i < n; i++) {
+                View found = findMatchingCameraView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private View findLargestCameraView(View v, View currentBest) {
         if (v == null || v.getVisibility() != View.VISIBLE) return currentBest;
-        if (v instanceof TextureView || v instanceof SurfaceView) {
+        if (!isDisallowedPreviewView(v)) {
             int area = v.getWidth() * v.getHeight();
             int bestArea = currentBest == null ? 0 : (currentBest.getWidth() * currentBest.getHeight());
             if (v.getWidth() >= 240 && v.getHeight() >= 240 && area > bestArea) {

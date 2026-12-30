@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ToolsDir = "$PSScriptRoot\tools",
     [string]$BuildToolsDir = $ToolsDir,
     [string]$JavaBin = $(if ($env:JAVA_HOME) { "$env:JAVA_HOME\bin" } else { "" }),
@@ -6,7 +6,7 @@ param(
     [string]$StorePass = $(if ($env:MYUI_STOREPASS) { $env:MYUI_STOREPASS } else { "myuienhance" }),
     [string]$KeyAlias = "mario",
     [string]$CopyTo = "",
-    [string]$Version = "1.8.0"
+    [string]$Version = "1.8.1"
 )
 $ErrorActionPreference = "Stop"
 

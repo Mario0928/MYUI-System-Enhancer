@@ -14,6 +14,7 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Region;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -27,6 +28,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
@@ -35,7 +37,10 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 public class IslandOverlayView {
     private static final String TAG = "MYUIEnhance-Island";
@@ -88,6 +93,16 @@ public class IslandOverlayView {
     private float currentWidthPx = 0f;
     private float currentHeightPx = 0f;
     private float currentRadiusPx = 0f;
+
+    // Fixed-surface + TOUCHABLE_INSETS_REGION support (zero relayoutWindow jitter)
+    private static final int TOUCHABLE_INSETS_REGION = 3;
+    private boolean supportsInternalInsets = false;
+    private Method mAddInternalInsetsListener;
+    private Method mRemoveInternalInsetsListener;
+    private Method mSetTouchableInsets;
+    private Field fTouchableRegion;
+    private Object internalInsetsProxy;
+    private boolean internalInsetsRegistered = false;
 
     // Gesture tracking
     private float downX, downY;
@@ -304,13 +319,126 @@ public class IslandOverlayView {
         rootWrapper.addView(pillContainer, pillLp);
         rootWrapper.setVisibility(View.GONE);
 
+        initInternalInsetsSupport();
+        rootWrapper.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                registerInternalInsetsListener(v);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                unregisterInternalInsetsListener(v);
+            }
+        });
+
         wmParams = createWindowParams();
+    }
+
+    private void initInternalInsetsSupport() {
+        try {
+            Class<?> listenerCls = Class.forName("android.view.ViewTreeObserver$OnComputeInternalInsetsListener");
+            Class<?> infoCls = Class.forName("android.view.ViewTreeObserver$InternalInsetsInfo");
+            mAddInternalInsetsListener = ViewTreeObserver.class.getMethod("addOnComputeInternalInsetsListener", listenerCls);
+            mRemoveInternalInsetsListener = ViewTreeObserver.class.getMethod("removeOnComputeInternalInsetsListener", listenerCls);
+            mSetTouchableInsets = infoCls.getMethod("setTouchableInsets", int.class);
+            fTouchableRegion = infoCls.getField("touchableRegion");
+            internalInsetsProxy = Proxy.newProxyInstance(
+                    listenerCls.getClassLoader(),
+                    new Class<?>[] { listenerCls },
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object proxy, Method method, Object[] args) {
+                            String name = method.getName();
+                            if ("onComputeInternalInsets".equals(name) && args != null && args.length == 1 && args[0] != null) {
+                                applyTouchableRegion(args[0]);
+                                return null;
+                            }
+                            if ("equals".equals(name)) return args != null && args.length == 1 && proxy == args[0];
+                            if ("hashCode".equals(name)) return System.identityHashCode(proxy);
+                            if ("toString".equals(name)) return "MotoIslandInternalInsetsListener";
+                            return null;
+                        }
+                    }
+            );
+            supportsInternalInsets = true;
+        } catch (Throwable t) {
+            supportsInternalInsets = false;
+            Log.w(TAG, "InternalInsets unavailable, falling back to WRAP_CONTENT window", t);
+        }
+    }
+
+    private void applyTouchableRegion(Object insetsInfo) {
+        try {
+            mSetTouchableInsets.invoke(insetsInfo, TOUCHABLE_INSETS_REGION);
+            Region region = (Region) fTouchableRegion.get(insetsInfo);
+            if (region == null) return;
+            if (!visible || suppressed
+                    || rootWrapper.getVisibility() != View.VISIBLE
+                    || pillContainer.getVisibility() != View.VISIBLE
+                    || pillContainer.getWidth() <= 0
+                    || pillContainer.getHeight() <= 0) {
+                region.setEmpty();
+                return;
+            }
+            int pad = expanded ? 0 : dp(4);
+            int left = Math.max(0, pillContainer.getLeft() - pad);
+            int top = Math.max(0, pillContainer.getTop() - pad);
+            int right = Math.min(rootWrapper.getWidth(), pillContainer.getRight() + pad);
+            int bottom = Math.min(rootWrapper.getHeight(), pillContainer.getBottom() + pad);
+            region.set(left, top, right, bottom);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyTouchableRegion error", t);
+        }
+    }
+
+    private void registerInternalInsetsListener(View v) {
+        if (!supportsInternalInsets || internalInsetsRegistered || internalInsetsProxy == null) return;
+        try {
+            ViewTreeObserver vto = v.getViewTreeObserver();
+            if (vto != null && vto.isAlive()) {
+                mAddInternalInsetsListener.invoke(vto, internalInsetsProxy);
+                internalInsetsRegistered = true;
+                Log.i(TAG, "Registered fixed-surface TOUCHABLE_INSETS_REGION listener");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to register InternalInsets listener, reverting to WRAP_CONTENT", t);
+            supportsInternalInsets = false;
+            internalInsetsRegistered = false;
+            if (attached && wmParams != null) {
+                wmParams.width = WindowManager.LayoutParams.WRAP_CONTENT;
+                wmParams.height = WindowManager.LayoutParams.WRAP_CONTENT;
+                try {
+                    wm.updateViewLayout(rootWrapper, wmParams);
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void unregisterInternalInsetsListener(View v) {
+        if (!internalInsetsRegistered || internalInsetsProxy == null || mRemoveInternalInsetsListener == null) return;
+        try {
+            ViewTreeObserver vto = v.getViewTreeObserver();
+            if (vto != null && vto.isAlive()) {
+                mRemoveInternalInsetsListener.invoke(vto, internalInsetsProxy);
+            }
+        } catch (Throwable ignored) {}
+        internalInsetsRegistered = false;
+    }
+
+    private int computeFixedWindowHeight() {
+        return Math.max(dp(380), dp(config.topMarginDp) + dp(356));
     }
 
     private WindowManager.LayoutParams createWindowParams() {
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
-        lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
-        lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+        if (supportsInternalInsets) {
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = computeFixedWindowHeight();
+        } else {
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+        }
         lp.type = 2010; // TYPE_SYSTEM_ERROR
         lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -361,6 +489,16 @@ public class IslandOverlayView {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pillContainer.getLayoutParams();
                 lp.topMargin = dp(config.topMarginDp);
                 pillContainer.setLayoutParams(lp);
+
+                if (supportsInternalInsets && attached && wmParams != null) {
+                    int desiredH = computeFixedWindowHeight();
+                    if (wmParams.height != desiredH) {
+                        wmParams.height = desiredH;
+                        try {
+                            wm.updateViewLayout(rootWrapper, wmParams);
+                        } catch (Throwable ignored) {}
+                    }
+                }
 
                 if (!config.enabled) {
                     hide(true);
@@ -418,8 +556,14 @@ public class IslandOverlayView {
                     currentHeightPx = dp(config.compactHeightDp);
                     currentRadiusPx = currentHeightPx * 0.5f;
                     applySize(currentWidthPx, currentHeightPx, currentRadiusPx);
+                    pillContainer.animate().cancel();
                     pillContainer.setAlpha(0.2f);
                     pillContainer.animate().alpha(1f).setDuration(180).start();
+                } else {
+                    pillContainer.animate().cancel();
+                    if (pillContainer.getAlpha() < 1f) {
+                        pillContainer.animate().alpha(1f).setDuration(120).start();
+                    }
                 }
 
                 if (autoExpand && !sameItem) {
@@ -1293,6 +1437,12 @@ public class IslandOverlayView {
         }
 
         if (!animate) {
+            if (sizeAnimator != null) {
+                sizeAnimator.cancel();
+                sizeAnimator = null;
+            }
+            expandedLayout.animate().cancel();
+            compactLayout.animate().cancel();
             applySize(targetW, targetH, targetR);
             if (expanded) expandedLayout.setAlpha(1f);
             else compactLayout.setAlpha(1f);
@@ -1300,6 +1450,8 @@ public class IslandOverlayView {
         }
 
         animateSize(targetW, targetH, targetR, expanded, null);
+        expandedLayout.animate().cancel();
+        compactLayout.animate().cancel();
         if (expanded) {
             expandedLayout.animate().alpha(1f).setStartDelay(90).setDuration(190).start();
         } else {
@@ -1307,44 +1459,69 @@ public class IslandOverlayView {
         }
     }
 
-    private void animateSize(final float targetW, final float targetH, final float targetR, boolean springOut, final Runnable onEnd) {
+    private void animateSize(final float targetW, final float targetH, final float targetR, final boolean springOut, final Runnable onEnd) {
         if (sizeAnimator != null) {
             sizeAnimator.cancel();
+            sizeAnimator = null;
         }
         final float startW = currentWidthPx > 0 ? currentWidthPx : dp(108);
         final float startH = currentHeightPx > 0 ? currentHeightPx : dp(config.compactHeightDp);
         final float startR = currentRadiusPx > 0 ? currentRadiusPx : startH * 0.5f;
+        final int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        final float maxAllowedW = Math.max(targetW, screenW - dp(16));
 
-        int maxW = Math.round(Math.max(startW, targetW)) + dp(20);
-        int maxH = Math.round(Math.max(startH, targetH)) + dp(config.topMarginDp + 16);
-        rootWrapper.setMinimumWidth(maxW);
-        rootWrapper.setMinimumHeight(maxH);
+        // Only needed in WRAP_CONTENT fallback mode; fixed-surface mode performs 0 relayoutWindow calls.
+        final boolean useFallbackMinSize = !supportsInternalInsets;
+        if (useFallbackMinSize) {
+            int maxW = Math.round(Math.max(startW, targetW)) + dp(16);
+            int maxH = Math.round(Math.max(startH, targetH)) + dp(config.topMarginDp + 10);
+            rootWrapper.setMinimumWidth(maxW);
+            rootWrapper.setMinimumHeight(maxH);
+        }
 
-        sizeAnimator = ValueAnimator.ofFloat(0f, 1f);
-        sizeAnimator.setDuration(springOut ? 340L : 250L);
-        sizeAnimator.setInterpolator(springOut
-                ? new PathInterpolator(0.28f, 1.14f, 0.44f, 1f)
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        sizeAnimator = anim;
+        anim.setDuration(springOut ? 340L : 250L);
+        anim.setInterpolator(springOut
+                ? new PathInterpolator(0.22f, 1.08f, 0.36f, 1f)
                 : new PathInterpolator(0.4f, 0f, 0.2f, 1f));
-        sizeAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
                 float f = (Float) animation.getAnimatedValue();
                 float w = startW + (targetW - startW) * f;
                 float h = startH + (targetH - startH) * f;
                 float r = startR + (targetR - startR) * f;
+                if (w > maxAllowedW) w = maxAllowedW;
                 applySize(w, h, r);
             }
         });
-        sizeAnimator.addListener(new AnimatorListenerAdapter() {
+        anim.addListener(new AnimatorListenerAdapter() {
+            private boolean canceled = false;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                canceled = true;
+            }
+
             @Override
             public void onAnimationEnd(Animator animation) {
-                rootWrapper.setMinimumWidth(0);
-                rootWrapper.setMinimumHeight(0);
-                rootWrapper.requestLayout();
+                if (sizeAnimator == anim) {
+                    sizeAnimator = null;
+                }
+                if (canceled) {
+                    return;
+                }
+                applySize(targetW, targetH, targetR);
+                if (useFallbackMinSize) {
+                    rootWrapper.setMinimumWidth(0);
+                    rootWrapper.setMinimumHeight(0);
+                    rootWrapper.requestLayout();
+                }
                 if (onEnd != null) onEnd.run();
             }
         });
-        sizeAnimator.start();
+        anim.start();
     }
 
     private void applySize(float w, float h, float r) {
@@ -1352,10 +1529,20 @@ public class IslandOverlayView {
         currentHeightPx = Math.max(dp(24), h);
         currentRadiusPx = Math.max(dp(12), r);
 
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int roundedW = Math.round(currentWidthPx);
+        // Align width parity with screenW so centered left/right edges move symmetrically (zero 1px wobble).
+        if ((roundedW & 1) != (screenW & 1)) {
+            roundedW += 1;
+        }
+        int roundedH = Math.round(currentHeightPx);
+
         ViewGroup.LayoutParams lp = pillContainer.getLayoutParams();
-        lp.width = Math.round(currentWidthPx);
-        lp.height = Math.round(currentHeightPx);
-        pillContainer.setLayoutParams(lp);
+        if (lp.width != roundedW || lp.height != roundedH) {
+            lp.width = roundedW;
+            lp.height = roundedH;
+            pillContainer.setLayoutParams(lp);
+        }
         pillBg.setCornerRadius(currentRadiusPx);
         pillContainer.invalidateOutline();
     }

@@ -98,7 +98,7 @@ import java.util.Set;
  * 作者: Mario
  */
 public class MainActivity extends Activity {
-    private static final String VERSION = "1.8.0";
+    private static final String VERSION = "1.8.1";
     private static final String SYNC_ONCE = "/data/adb/tripsync/sync-once.sh";
     private static final int TAB_COUNT = 9;
     private static final String[] MODULE_TITLES = new String[] {

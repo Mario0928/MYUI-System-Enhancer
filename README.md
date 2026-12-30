@@ -4,7 +4,7 @@
 
 > **作者：Mario**  
 > **包名**：`com.mario.myuienhance`  
-> **当前版本**：`v1.8.0`  
+> **当前版本**：`v1.8.1`  
 > **适用环境**：已 Root（KernelSU / Magisk）+ Zygisk + LSPosed，实测机型 Motorola moto g100 / XT2533-4（Android 16 / MYUI）
 
 ---
@@ -69,9 +69,9 @@
 ## 安装与启用步骤
 
 ### 第一步：安装模块 APK
-从 [Releases](../../releases) 下载最新 `myui系统增强-v1.8.0.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
+从 [Releases](../../releases) 下载最新 `myui系统增强-v1.8.1.apk` 安装到手机主用户（多用户设备请确保安装至 User 0）：
 ```bash
-adb install --user 0 -r myui系统增强-v1.8.0.apk
+adb install --user 0 -r myui系统增强-v1.8.1.apk
 ```
 > 若此前安装了独立测试版 **Moto三指下拉截屏**、**微信通话录音** 或 **相机防抖增强**，请在启用 `myui系统增强 v1.6.0` 后于 LSPosed 中关闭或卸载旧的独立测试模块，避免重复 Hook。
 
@@ -119,6 +119,15 @@ MYUI-System-Enhancer/
 ---
 
 ## 更新日志
+
+### v1.8.1
+- **彻底修复灵动岛动画结束抖动**：
+  - 将 SystemUI 灵动岛外层悬浮窗改为固定尺寸画布（展开、过冲、收起全程 **0 次 `relayoutWindow`**），通过 `ViewTreeObserver.OnComputeInternalInsetsListener`（`TOUCHABLE_INSETS_REGION`）仅对胶囊本体区域响应触摸，其余透明区域 100% 透传点击不遮挡状态栏与操作。
+  - 动画监听严格区分正常结束与 `cancel()`，并对胶囊宽度做屏幕奇偶像素对称对齐，消除收尾跳动与 1px 偏移。
+- **彻底修复微信视频通话界面/挂断按钮晃动问题 & 相机防抖全面加固**：
+  - 识别 `AudioManager` 通话模式（`MODE_IN_COMMUNICATION` / `MODE_IN_CALL` / `MODE_RINGTONE`）与 VoIP / Flutter / 直播 / 扫码 / 刷脸页面，视频通话期间自动停用软件取景防抖和稳手快门延迟，杜绝微信新版 Flutter 视频通话界面连同挂断按钮一起放大晃动点不了的问题。
+  - 视图过滤严格排除 `FlutterSurfaceView` / `FlutterTextureView` / `WebView` / `MapView` / `WebRTC` 等 UI 渲染层，并记录 `Camera1` / `Camera2` 实际绑定的预览 Surface 做精准归属匹配。
+  - 跳过隔离进程与 `:webview` / `:gpu` / `:sandboxed_process` 等辅助子进程；`Camera2` `createCaptureSessionInternal` 改为按参数类型定位 `CaptureRequest.class` 后再注入，避免不同系统重载签名下误覆盖参数导致崩溃。
 
 ### v1.8.0
 - **全面迁移至 libxposed API 102（现代 LSPosed 接口）**：修复 v1.7.0 在最新版 LSPosed 上无法加载的兼容性问题。入口改为 `XposedModule`（`META-INF/xposed/java_init.list` / `module.prop` / `scope.list`），移除旧版 `assets/xposed_init` 与 `de.robv.android.xposed` 依赖；各 Hook 通过 `hooks/HookBridge` 适配层统一接入，单个功能初始化失败不会影响其他功能。

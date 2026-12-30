@@ -7,26 +7,32 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.graphics.SurfaceTexture;
 import android.hardware.Camera;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.InputConfiguration;
+import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.util.Log;
 import android.util.Range;
 import android.view.Display;
 import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -107,10 +113,17 @@ public final class CameraStabHook implements PackageHook {
     @Override
     public void install(PackageContext lpparam) {
         if (lpparam == null || lpparam.packageName == null) return;
+        if (Process.isIsolated()) return;
         String pkg = lpparam.packageName;
         String proc = lpparam.processName != null ? lpparam.processName : pkg;
-        // 跳过纯后台推送进程，零额外开销
-        if (proc.endsWith(":push") || proc.endsWith(":MSF") || proc.endsWith(":pushservice")) {
+        String lowerProc = proc.toLowerCase(Locale.US);
+        // 跳过纯后台推送、WebView、隔离、辅助子进程，避免无谓 Hook 引发崩溃或额外开销
+        if (lowerProc.contains(":push") || lowerProc.contains(":msf")
+                || lowerProc.contains(":sandboxed_process") || lowerProc.contains(":webview")
+                || lowerProc.contains(":gpu") || lowerProc.contains(":isolated")
+                || lowerProc.contains(":daemon") || lowerProc.contains(":channel")
+                || lowerProc.contains(":patch") || lowerProc.contains(":crash")
+                || lowerProc.contains(":report")) {
             return;
         }
         if ("android".equals(pkg) || "com.android.systemui".equals(pkg) || StabConfig.MODULE_PKG.equals(pkg)) {
@@ -308,10 +321,13 @@ public final class CameraStabHook implements PackageHook {
         connectRemoteConfig();
         Context ctx = sAppContext;
         if (ctx != null && sConfig.enabled) {
+            boolean blockedOverlay = PreviewStabilizerOverlay.get().isOverlayBlockedContext(ctx);
             GyroStabilizerEngine.get().setCameraGeometry(isFront, Surface.ROTATION_0);
             GyroStabilizerEngine.get().acquire(ctx);
-            if (supportsPreviewOverlay()) {
+            if (supportsPreviewOverlay() && !blockedOverlay) {
                 PreviewStabilizerOverlay.get().start(sConfig);
+            } else {
+                PreviewStabilizerOverlay.get().stop();
             }
         }
         recordEvent("相机开启 (" + apiDesc + (isFront ? " 前置" : " 后置") + ")");
@@ -347,12 +363,31 @@ public final class CameraStabHook implements PackageHook {
                 }
             });
 
+            HookReflection.findAndHookMethod(Camera.class, "setPreviewTexture", SurfaceTexture.class, new HookCallback() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args != null && param.args.length > 0 && param.args[0] instanceof SurfaceTexture) {
+                        PreviewStabilizerOverlay.get().recordCamera1PreviewTexture((SurfaceTexture) param.args[0]);
+                    }
+                }
+            });
+
+            HookReflection.findAndHookMethod(Camera.class, "setPreviewDisplay", SurfaceHolder.class, new HookCallback() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args != null && param.args.length > 0 && param.args[0] instanceof SurfaceHolder) {
+                        PreviewStabilizerOverlay.get().recordCamera1PreviewHolder((SurfaceHolder) param.args[0]);
+                    }
+                }
+            });
+
             HookReflection.findAndHookMethod(Camera.class, "startPreview", new HookCallback() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (!sCameraActive) {
                         onCameraOpened(sLastIsFront, "Camera1 #" + sLastCamera1Id);
-                    } else if (sConfig.enabled && supportsPreviewOverlay()) {
+                    } else if (sConfig.enabled && supportsPreviewOverlay()
+                            && !PreviewStabilizerOverlay.get().isOverlayBlockedContext(sAppContext)) {
                         PreviewStabilizerOverlay.get().start(sConfig);
                     }
                 }
@@ -402,6 +437,7 @@ public final class CameraStabHook implements PackageHook {
                         protected void beforeHookedMethod(final MethodHookParam param) {
                             StabConfig c = sConfig;
                             if (!c.enabled || !c.steadyShutterEnabled) return;
+                            if (PreviewStabilizerOverlay.get().isOverlayBlockedContext(sAppContext)) return;
                             if (Boolean.TRUE.equals(sInTakePictureBypass.get())) return;
 
                             final GyroStabilizerEngine gyro = GyroStabilizerEngine.get();
@@ -553,13 +589,30 @@ public final class CameraStabHook implements PackageHook {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     StabConfig c = sConfig;
-                    if (!c.enabled || param.args == null || param.args.length < 6) return;
-                    if (!c.hwEisEnabled && !c.hwMfnrZslEnabled && c.fastShutterMode == StabConfig.FAST_SHUTTER_OFF) return;
+                    if (!c.enabled || param.args == null || !(param.method instanceof Method)) return;
                     if (!(param.thisObject instanceof CameraDevice)) return;
 
-                    InputConfiguration inputCfg = (param.args[0] instanceof InputConfiguration)
-                            ? (InputConfiguration) param.args[0] : null;
-                    int opMode = (param.args[4] instanceof Integer) ? (Integer) param.args[4] : 0;
+                    // Record Camera2 output surfaces so PreviewStabilizerOverlay only transforms camera preview surfaces
+                    recordCamera2OutputsFromArgs(param.args);
+
+                    if (!c.hwEisEnabled && !c.hwMfnrZslEnabled && c.fastShutterMode == StabConfig.FAST_SHUTTER_OFF) return;
+
+                    Class<?>[] pTypes = ((Method) param.method).getParameterTypes();
+                    int sessionParamIdx = -1;
+                    int opModeIdx = -1;
+                    InputConfiguration inputCfg = null;
+                    for (int i = 0; i < pTypes.length && i < param.args.length; i++) {
+                        if (pTypes[i] == InputConfiguration.class && param.args[i] instanceof InputConfiguration) {
+                            inputCfg = (InputConfiguration) param.args[i];
+                        } else if (pTypes[i] == CaptureRequest.class) {
+                            sessionParamIdx = i;
+                        } else if (pTypes[i] == int.class && opModeIdx < 0) {
+                            opModeIdx = i;
+                        }
+                    }
+                    if (sessionParamIdx < 0) return;
+                    int opMode = (opModeIdx >= 0 && param.args[opModeIdx] instanceof Integer)
+                            ? (Integer) param.args[opModeIdx] : SessionConfiguration.SESSION_REGULAR;
                     if (inputCfg != null || opMode != SessionConfiguration.SESSION_REGULAR) return;
 
                     CameraDevice dev = (CameraDevice) param.thisObject;
@@ -572,11 +625,11 @@ public final class CameraStabHook implements PackageHook {
                     }
                     if (caps == null) return;
 
-                    CaptureRequest origParams = (param.args[5] instanceof CaptureRequest)
-                            ? (CaptureRequest) param.args[5] : null;
+                    CaptureRequest origParams = (param.args[sessionParamIdx] instanceof CaptureRequest)
+                            ? (CaptureRequest) param.args[sessionParamIdx] : null;
                     CaptureRequest enriched = buildEnrichedSessionParams(dev, origParams, caps, c);
                     if (enriched != null) {
-                        param.args[5] = enriched;
+                        param.args[sessionParamIdx] = enriched;
                         sSessionParamCount.incrementAndGet();
                         recordEvent("Camera2 Session 注入防抖参数 (cam=" + camId
                                 + ", vstab=" + c.hwEisEnabled
@@ -609,6 +662,7 @@ public final class CameraStabHook implements PackageHook {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     StabConfig c = sConfig;
                     if (!c.enabled || !c.steadyShutterEnabled) return;
+                    if (PreviewStabilizerOverlay.get().isOverlayBlockedContext(sAppContext)) return;
                     if (param.args == null || param.args.length < 4) return;
                     boolean repeating = (param.args[3] instanceof Boolean) && (Boolean) param.args[3];
                     if (repeating) return;
@@ -876,6 +930,28 @@ public final class CameraStabHook implements PackageHook {
             Log.d(TAG, "getMfnrKey unavailable: " + t.getMessage());
         }
         return sMfnrKey;
+    }
+
+    private static void recordCamera2OutputsFromArgs(Object[] args) {
+        if (args == null) return;
+        try {
+            List<Surface> out = new ArrayList<Surface>();
+            for (Object a : args) {
+                if (a instanceof List) {
+                    for (Object item : (List<?>) a) {
+                        if (item instanceof Surface) {
+                            out.add((Surface) item);
+                        } else if (item instanceof OutputConfiguration) {
+                            List<Surface> cfgSurfaces = ((OutputConfiguration) item).getSurfaces();
+                            if (cfgSurfaces != null) out.addAll(cfgSurfaces);
+                        }
+                    }
+                }
+            }
+            if (!out.isEmpty()) {
+                PreviewStabilizerOverlay.get().recordCamera2OutputSurfaces(out);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static void recordEvent(String msg) {
